@@ -18,9 +18,8 @@ function continents(w: number) {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = w / 2;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Missing canvas support for terrain generation');
-  context.filter = 'blur(' + Math.round(w / 146) + 'px)';
   context.fillStyle = 'white';
   const shapes = [
     [-168,66,-150,71,-131,69,-114,73,-93,74,-80,64,-94,58,-79,51,-65,60,-53,48,-71,41,-80,32,-81,24,-86,30,-97,26,-94,18,-86,21,-77,8,-84,9,-106,20,-119,32,-125,47,-133,55,-151,61,-164,57],
@@ -41,71 +40,145 @@ function continents(w: number) {
     context.closePath();
     context.fill();
   }
-  return context.getImageData(0, 0, w, w / 2).data;
+  // --- Blur the combined silhouette in two sliding passes. Canvas filters
+  // otherwise allocate and blur a full-size surface for each continent. ---
+  const h = w / 2, pixels = context.getImageData(0, 0, w, h).data;
+  const radius = Math.round(w / 134), n = 2 * radius + 1;
+  const row = new Uint16Array(w * h), coast = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let sum = 0;
+    for (let x = -radius; x < w; x++) {
+      const i = y * w + x;
+      if (x + radius < w) sum += pixels[4 * (i + radius) + 3];
+      if (x > radius) sum -= pixels[4 * (i - radius - 1) + 3];
+      if (x >= 0) row[i] = sum;
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = -radius; y < h; y++) {
+      if (y + radius < h) sum += row[(y + radius) * w + x];
+      if (y > radius) sum -= row[(y - radius - 1) * w + x];
+      if (y >= 0) coast[y * w + x] = sum / (n * n);
+    }
+  }
+  return coast;
 }
 
-// Pack elevation, vegetation, night lights and an independently advected cloud
-// field in a single mipmapped texture. All orbital views share the same atlas.
-export function earthMap(w = 2048) {
-  const coast = continents(w);
+// Make a low-frequency wind field once. Rotate patches of the flow around
+// storm centres, then bilinearly sample it when laying down the filaments.
+function windField() {
+  const field = new Float32Array(257 * 129 * 2);
+  for (let y = 0; y <= 128; y++) {
+    for (let x = 0; x <= 256; x++) {
+      const u = x / 8, v = y / 8, k = (y * 257 + x) * 2;
+      const a = noise(u, v, 31), b = noise(u * 2, v * 2, 63);
+      const cx = Math.floor(u / 4), cy = Math.floor(v / 4);
+      const dx = u - cx * 4 - 1.5 - noise(cx, cy, 7);
+      const dy = v - cy * 4 - 1.5 - noise(cx + 3, cy, 7);
+      const spin = Math.max(0, 1 - (dx * dx + dy * dy) / 1.42);
+      const angle = (v < 8 ? -1 : 1) * spin * spin * (0.35 + noise(cx, cy + 4, 7) * 2.93);
+      const sn = Math.sin(angle), cs = Math.cos(angle) - 1;
+      field[k] = (a - 0.5) * 1.24 + dx * cs - dy * sn;
+      field[k + 1] = (b - 0.5) * 0.16 + (a - 0.5) * 0.49 + dx * sn + dy * cs;
+    }
+  }
+  return field;
+}
+
+// Pack elevation, aridity, night lights and independently advected clouds.
+export function earthMap(w = 1024) {
+  const coast = continents(w), wind = windField();
   const pixels = new Uint8Array(w * w * 2);
   const random = randomSequence(8524);
   const h = w / 2;
   for (let y = 0; y < h; y++) {
     const latitude = Math.abs(2 * y / h - 1);
+    const arid = smoothstep(0.18, 0.29, latitude) * (1 - smoothstep(0.35, 0.46, latitude));
+    const v = y * 32 / w, row = Math.floor(v * 8), fy = v * 8 - row;
+    const shear = Math.sin(v * 1.61) * 0.46;
     for (let x = 0; x < w; x++) {
-      const i = (y * w + x) * 4;
-      const u = x * 32 / w, v = y * 32 / w;
-      const a = noise(u, v, 31), b = noise(u * 3, v * 3), c = noise(u * 13, v * 13);
+      // --- Distort the coast at progressively finer scales ---
+      const i = (y * w + x) * 4, u = x * 32 / w;
+      const a = noise(u, v, 31), b = noise(u * 4, v * 4, 127), c = noise(u * 16, v * 16);
       const dx = Math.round((a * 0.58 + b * 0.29 + c * 0.13 - 0.5) * w * 0.04);
       const dy = Math.round((noise(u + 13, v, 31) * 0.72 + c * 0.28 - 0.5) * w * 0.034);
-      const edge = coast[(Math.min(h - 1, Math.max(0, y + dy)) * w + ((x + dx) & (w - 1))) * 4 + 3] / 255;
+      const edge = coast[Math.min(h - 1, Math.max(0, y + dy)) * w + (x + dx + w) % w] / 255;
       const terrain = a * 0.36 + b * 0.3 + c * 0.19 + random() * 0.15;
-      const level = (edge - 0.41) * 0.48 + (terrain - 0.5) * 0.79;
-      const arid = smoothstep(0.21, 0.33, latitude) * (1 - smoothstep(0.34, 0.46, latitude));
-      const city = level > 0 && latitude < 0.66 ? smoothstep(0.6, 0.94, noise(u * 4, v * 4) + c * 0.13) : 0;
-      const swirl = (noise(u * 0.5, v * 0.5, 15) - 0.5) * 3.2;
-      const s = u + swirl + 0.22 * b, t = v * 1.75 + 0.52 * a + 0.15 * c;
-      const cloud = noise(s, t, 31) * 0.42 + noise(s * 2, t * 2, 63) * 0.26 +
-        noise(s * 4, t * 4, 127) * 0.17 + noise(s * 8, t * 8) * 0.1 + c * 0.05;
+      const level = (edge - 0.41) * 0.56 + (terrain - 0.5) * 0.69;
+      const city = level > 0 && latitude < 0.66 ? smoothstep(0.59, 0.88, b + c * 0.097) : 0;
+
+      // --- Advect stretched trade winds, storm fronts and high cirrus ---
+      const col = Math.floor(u * 8), fx = u * 8 - col, k = (row * 257 + col) * 2;
+      const wx = (wind[k] * (1 - fx) + wind[k + 2] * fx) * (1 - fy) + (wind[k + 514] * (1 - fx) + wind[k + 516] * fx) * fy;
+      const wy = (wind[k + 1] * (1 - fx) + wind[k + 3] * fx) * (1 - fy) + (wind[k + 515] * (1 - fx) + wind[k + 517] * fx) * fy;
+      const s = u + wx + shear + b * 0.079, t = v + wy + c * 0.038;
+      const front = noise(s, t * 1.69, 31);
+      const trail = noise(s * 2, t * 7.2, 63);
+      const cirrus = noise(s * 4, t * 19 + front * 1.93, 127);
+      const cloud = front * 0.42 + trail * 0.27 + cirrus * 0.19 + c * 0.12;
+      const coverage = smoothstep(0.483, 0.746, cloud) + smoothstep(0.61, 0.92, cirrus) * front * 0.26;
+
+      // --- Encode all four channels in one upload ---
       pixels[i] = Math.min(255, Math.max(0, (level + 0.5) * 255));
-      pixels[i + 1] = Math.min(255, (arid * 0.57 + terrain * 0.57) * 255);
-      pixels[i + 2] = Math.round(city * random() ** 5 * 255);
-      pixels[i + 3] = smoothstep(0.443, 0.73, cloud) * 255;
+      pixels[i + 1] = Math.min(255, (arid * 0.58 + terrain * 0.56) * 255);
+      const light = random();
+      pixels[i + 2] = city * light * light * light * light * 255;
+      pixels[i + 3] = Math.min(255, coverage * 255);
     }
   }
   return atlas(pixels, w);
 }
 
 export function lunarMap(w = 1536) {
-  // --- Excavate nested bowls with raised rims and ejecta aprons ---
   const h = w / 2, relief = new Float32Array(w * h);
   const pixels = new Uint8Array(w * h * 4);
   const random = randomSequence(380650);
-  for (let i = 0; i < 12500; i++) {
+
+  // --- Impact gardening, with broad shallow bowls and eroded aprons ---
+  for (let i = 0; i < 10300; i++) {
     const x = random() * w, y = random() * h;
-    const radius = Math.min(53, 0.75 / Math.pow(random() + 0.002, 0.75));
+    const radius = Math.min(26, 0.81 / Math.pow(random() + 0.003, 0.625));
     const flatten = Math.max(0.26, Math.sin(y / h * Math.PI));
-    const bound = Math.ceil(radius * 1.55 / flatten);
-    for (let v = Math.max(0, Math.floor(y - radius * 1.55)); v <= Math.min(h - 1, y + radius * 1.55); v++) {
+    const bound = Math.ceil(radius * 1.36 / flatten);
+    const depth = Math.sqrt(radius) * (0.49 + random() * 0.49);
+    const inv = 1 / (radius * radius);
+    for (let v = Math.max(0, Math.floor(y - radius * 1.36)); v <= Math.min(h - 1, y + radius * 1.36); v++) {
+      const dy = v - y;
       for (let u = Math.floor(x - bound); u <= x + bound; u++) {
-        const dx = (u - x) * flatten, dy = v - y;
-        const d = Math.sqrt(dx * dx + dy * dy) / radius;
-        if (d >= 1.55) continue;
-        const rim = Math.exp(-((d - 0.96) ** 2) * 56);
-        const bowl = smoothstep(0.5, 0.97, d) - 1;
-        relief[v * w + (u + w) % w] += (rim * 0.45 + bowl + 0.26 * Math.max(0, 1 - d * 4)) * Math.sqrt(radius);
+        const dx = (u - x) * flatten, d2 = (dx * dx + dy * dy) * inv;
+        if (d2 > 1.84) continue;
+        const rim = Math.max(0, 1 - Math.abs(d2 - 0.93) * 1.21);
+        const bowl = smoothstep(0.08, 0.98, d2) - 1;
+        relief[v * w + (u + w) % w] += (rim * rim * 0.27 + bowl * 0.69 + 0.14 * Math.max(0, 1 - d2 * 9)) * depth;
       }
     }
   }
 
-  // --- Combine highlands and basalt plains with small-scale relief ---
+  // --- Bright rays of fresh ejecta radiate from a southern impact ---
+  const tx = Math.round(w * 0.082), ty = Math.round(h * 0.347);
+  for (let ray = 0; ray < 39; ray++) {
+    const a = random() * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a);
+    const reach = w * (0.023 + random() * 0.136);
+    for (let r = 0; r < reach; r++) {
+      const width = 1 + r * 0.041;
+      const offset = (random() - 0.5) * width;
+      const x = Math.round(tx + dx * r + dy * offset), y = Math.round(ty + dy * r - dx * offset);
+      const index = (y * w + (x + w) % w) * 4 + 2;
+      pixels[index] = Math.min(64, pixels[index] + (1 - r / reach) * (16 + 24 * random()));
+    }
+  }
+
+  // --- Smooth basalt seas interrupt the rough, brighter highlands ---
   for (let i = 0; i < relief.length; i++) {
     const x = (i % w) * 16 / w, y = Math.floor(i / w) * 16 / w;
-    const speck = noise(x * 14, y * 14) * 0.56 + random() * 0.44;
-    const maria = smoothstep(0.35, 0.65, noise(x * 0.5, y * 0.5, 7) * 0.79 + noise(x * 2, y * 2, 31) * 0.21);
-    pixels[i * 4] = Math.min(255, Math.max(0, 124 + relief[i] * 14 + (speck - 0.5) * 20));
-    pixels[i * 4 + 1] = Math.min(255, 61 + maria * 94 + speck * 50 + Math.max(0, relief[i]) * 17);
+    const grain = random() - 0.5;
+    const hills = noise(x * 16, y * 16) - 0.5;
+    const basin = noise(x * 0.5, y * 0.5, 7) * 0.71 + noise(x * 2, y * 2, 31) * 0.29;
+    const maria = 1 - smoothstep(0.385, 0.505, basin + hills * 0.051);
+    const undulation = hills * 12 + grain * 5 + relief[i] * 10;
+    pixels[i * 4] = 128 + undulation * (1 - 0.72 * maria);
+    pixels[i * 4 + 1] = 159 - maria * 67 + hills * 31 + grain * 24 + Math.max(0, relief[i]) * 16;
     pixels[i * 4 + 3] = 255;
   }
   return atlas(pixels, w);

@@ -12,6 +12,7 @@ import { computeBeatEnvelope, STORY_BEATS, type StoryBeat } from './beats.ts';
 interface BeatDomHandle {
   beat: StoryBeat;
   root: HTMLElement;
+  innerEl: HTMLElement;
   headlineEl: HTMLElement;
   bodyEl: HTMLElement | null;
   eyebrowEl: HTMLElement | null;
@@ -56,6 +57,7 @@ export class StoryOverlay {
   private endDwellSec = 0;
   private replayShown = false;
   private scrollCueHidden = false;
+  private smoothedMomentum = 0;
 
   constructor(callbacks: StoryOverlayCallbacks) {
     this.callbacks = callbacks;
@@ -94,12 +96,15 @@ export class StoryOverlay {
       article.className = `story-beat story-beat--${beat.position}`;
       article.dataset.beat = beat.id;
 
+      const inner = document.createElement('div');
+      inner.className = 'beat-kinetic';
+
       let eyebrowEl: HTMLElement | null = null;
       if (beat.eyebrow) {
         eyebrowEl = document.createElement('p');
         eyebrowEl.className = 'beat-eyebrow';
         eyebrowEl.textContent = beat.eyebrow;
-        article.appendChild(eyebrowEl);
+        inner.appendChild(eyebrowEl);
       }
 
       const headlineWrap = document.createElement('div');
@@ -122,7 +127,7 @@ export class StoryOverlay {
       }
 
       headlineWrap.appendChild(heading);
-      article.appendChild(headlineWrap);
+      inner.appendChild(headlineWrap);
 
       let bodyEl: HTMLElement | null = null;
       if (beat.body) {
@@ -136,13 +141,15 @@ export class StoryOverlay {
         } else {
           bodyEl.textContent = beat.body;
         }
-        article.appendChild(bodyEl);
+        inner.appendChild(bodyEl);
       }
 
+      article.appendChild(inner);
       frag.appendChild(article);
       this.beats.push({
         beat,
         root: article,
+        innerEl: inner,
         headlineEl: heading,
         bodyEl,
         eyebrowEl,
@@ -209,7 +216,12 @@ export class StoryOverlay {
     // 1. Dynamic sun-tracking chrome glint (subtle specular shift tied to scene light)
     this.updateChromeLighting(t, state.pointerX, options.sunScreenX);
 
-    // 2. Story beats driven purely by timeline `t` (fully reversible on scrub)
+    // 1b. Smooth live scroll-velocity momentum signal for physical kinetic parallax on copy
+    const rawMomentum = Math.max(-28, Math.min(28, -state.velocity * 240));
+    const momAlpha = 1 - Math.exp(-6.5 * state.dt);
+    this.smoothedMomentum += ((state.reducedMotion ? 0 : rawMomentum) - this.smoothedMomentum) * momAlpha;
+
+    // 2. Kinetic story beats driven by timeline `t` + live scroll momentum (fully reversible)
     for (let i = 0; i < this.beats.length; i++) {
       const handle = this.beats[i];
       const env = computeBeatEnvelope(handle.beat, t);
@@ -230,11 +242,84 @@ export class StoryOverlay {
 
       handle.root.style.opacity = env.opacity.toFixed(4);
 
-      if (handle.beat.entranceStyle === 'mask-rise' && !state.reducedMotion) {
-        const risePx = (1 - env.enterProgress) * 12;
-        handle.root.style.setProperty('--rise-y', `${risePx.toFixed(2)}px`);
-      } else if (handle.beat.entranceStyle === 'exposure' && !state.reducedMotion) {
-        const brightness = lerp(0.4, 1.0, env.enterProgress);
+      if (state.reducedMotion) {
+        handle.innerEl.style.transform = '';
+        if (handle.bodyEl) handle.bodyEl.style.transform = '';
+        if (handle.eyebrowEl) handle.eyebrowEl.style.transform = '';
+        continue;
+      }
+
+      // Continuous living drift + directional entrance/exit momentum per act grammar
+      const enterEase = 1 - env.enterProgress;
+      const bodyEnterEase = 1 - env.bodyEnterProgress;
+      const exitEase = env.exitProgress;
+      const drift = (env.local - 0.5) * 2; // -1..+1 across beat life
+      const mom = this.smoothedMomentum;
+
+      let tx = 0;
+      let ty = 0;
+      let scale = 1;
+      let bodyDx = 0;
+      let bodyDy = 0;
+      let eyebrowDy = 0;
+
+      switch (handle.beat.entranceStyle) {
+        case 'title-recede':
+          ty = -exitEase * 44 - env.local * 14 + mom * 0.45;
+          scale = 1 + env.local * 0.045 + exitEase * 0.04;
+          bodyDy = -exitEase * 24 + mom * 0.65;
+          break;
+        case 'horizon-rise':
+          ty = enterEase * 34 - drift * 12 - exitEase * 32 + mom * 0.55;
+          scale = 1 - enterEase * 0.025 + exitEase * 0.015;
+          bodyDy = bodyEnterEase * 20 + mom * 0.3;
+          break;
+        case 'mask-rise':
+          ty = -drift * 10 - exitEase * 26 + mom * 0.5;
+          handle.root.style.setProperty('--rise-y', `${(enterEase * 22).toFixed(2)}px`);
+          eyebrowDy = enterEase * 12 - mom * 0.12;
+          bodyDy = bodyEnterEase * 18 + mom * 0.28;
+          break;
+        case 'ascent-lift':
+          ty = enterEase * 46 - drift * 22 - exitEase * 48 + mom * 0.72;
+          eyebrowDy = enterEase * 14;
+          bodyDy = bodyEnterEase * 22 + mom * 0.35;
+          break;
+        case 'lateral-right':
+          tx = enterEase * 36 - drift * 12 - exitEase * 24;
+          ty = -drift * 10 + mom * 0.52;
+          bodyDx = bodyEnterEase * 18;
+          bodyDy = mom * 0.25;
+          break;
+        case 'lateral-left':
+          tx = -enterEase * 32 + drift * 14 + exitEase * 22;
+          ty = -drift * 8 + mom * 0.48;
+          bodyDx = -bodyEnterEase * 16;
+          bodyDy = mom * 0.25;
+          break;
+        case 'exposure-push':
+          ty = enterEase * 24 - drift * 10 - exitEase * 28 + mom * 0.45;
+          scale = lerp(0.962, 1.018, env.local);
+          bodyDy = bodyEnterEase * 18 + mom * 0.25;
+          break;
+      }
+
+      handle.innerEl.style.transform = `translate3d(${tx.toFixed(2)}px, ${ty.toFixed(2)}px, 0) scale(${scale.toFixed(4)})`;
+
+      if (handle.eyebrowEl) {
+        const eyeOp = clamp01(env.enterProgress * 1.15);
+        handle.eyebrowEl.style.opacity = eyeOp.toFixed(3);
+        handle.eyebrowEl.style.transform = `translate3d(0, ${eyebrowDy.toFixed(2)}px, 0)`;
+      }
+
+      if (handle.bodyEl) {
+        const bodyOp = clamp01(env.bodyEnterProgress * (1 - exitEase * 1.15));
+        handle.bodyEl.style.opacity = bodyOp.toFixed(3);
+        handle.bodyEl.style.transform = `translate3d(${bodyDx.toFixed(2)}px, ${bodyDy.toFixed(2)}px, 0)`;
+      }
+
+      if (handle.beat.isChromeHeader) {
+        const brightness = lerp(0.48, 1.0, env.enterProgress);
         handle.headlineEl.style.filter =
           brightness < 0.995 ? `brightness(${brightness.toFixed(3)})` : '';
       }

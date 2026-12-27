@@ -9,36 +9,33 @@ import {
 import type { TimelineState } from '../timeline/types.ts';
 
 export interface ScrollControllerOptions {
-  /** Total virtual scroll travel in lvh multiples (default 2000lvh). */
+  /** Total virtual scroll travel in lvh multiples (default 4800lvh for unhurried cinematic pacing). */
   scrollHeightVh?: number;
-  /** Smoothing stiffness while actively scrolling (higher = tighter). */
-  activeStiffness?: number;
-  /** Smoothing stiffness while gliding/settling (lower = silkier). */
-  settleStiffness?: number;
+  /** Wheel input scale multiplier (lower = calmer, more deliberate scroll travel). */
+  wheelMultiplier?: number;
+  /** Critically damped spring omega (rad/s) for silky yet responsive cinema motion. */
+  smoothOmega?: number;
 }
 
 /**
  * Frame-rate-independent smooth scroll, timeline scrubber, and space-flight auto-cruise engine.
  *
- * - Responsive yet velvety exponential damping tuned for 144Hz displays.
- * - Uses `lvh` height so mobile browser chrome never shifts normalized scroll progress.
- * - Space auto-cruise engages smoothly over 1.8s at t = 0.58 (and releases over 0.6s).
- * - Scrolling forward adds smoothly to cruise (and re-engages cruise if paused by a reverse scrub).
- * - Scrolling backward pauses cruise so it never fights the user while inspecting a frame.
- * - `Space` or the HUD pill explicitly toggles Pause / Resume.
+ * Uses a critically damped second-order spring (C1 continuous velocity, zero overshoot,
+ * zero sudden velocity snaps) paired with a generous 4800lvh travel budget so scrolling
+ * feels weighty, velvety, and fully under your control at 60–240Hz.
  */
 export class SmoothTimelineController {
   private readonly spacerEl: HTMLElement;
   private scrollHeightVh: number;
-  private readonly activeStiffness: number;
-  private readonly settleStiffness: number;
+  private readonly wheelMultiplier: number;
+  private readonly smoothOmega: number;
 
   private targetProgress = 0;
   private currentProgress = 0;
+  private springVelocity = 0;
   private velocity = 0;
   private elapsedTime = 0;
 
-  private inputActivity = 0;
   private userPausedCruise = false;
   private pausedByReverseScrub = false;
   private cruiseEase = 0;
@@ -69,8 +66,8 @@ export class SmoothTimelineController {
   constructor(spacerEl: HTMLElement, options: ScrollControllerOptions = {}) {
     this.spacerEl = spacerEl;
     this.scrollHeightVh = options.scrollHeightVh ?? SCROLL_BUDGET_VH;
-    this.activeStiffness = options.activeStiffness ?? 13.5;
-    this.settleStiffness = options.settleStiffness ?? 8.2;
+    this.wheelMultiplier = options.wheelMultiplier ?? 0.52;
+    this.smoothOmega = options.smoothOmega ?? 5.4;
 
     if (typeof window !== 'undefined' && window.matchMedia) {
       this.reducedMotionMedia = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -84,10 +81,10 @@ export class SmoothTimelineController {
 
   public updateDimensions(): void {
     this.spacerEl.style.height = `${this.scrollHeightVh}lvh`;
-    // Measure rendered height so maxScrollPx matches CSS lvh accurately
     const measuredHeight = this.spacerEl.getBoundingClientRect().height;
     const vh = Math.max(window.innerHeight, 320);
-    const totalHeight = measuredHeight > vh ? measuredHeight : Math.round((this.scrollHeightVh / 100) * vh);
+    const totalHeight =
+      measuredHeight > vh ? measuredHeight : Math.round((this.scrollHeightVh / 100) * vh);
     this.maxScrollPx = Math.max(1, totalHeight - vh);
   }
 
@@ -97,15 +94,13 @@ export class SmoothTimelineController {
     this.hasInteracted = true;
     if (instant) {
       this.currentProgress = clamped;
+      this.springVelocity = 0;
       this.velocity = 0;
     }
-    this.inputActivity = 1;
-    // Seeking to start resets cruise pauses cleanly
     if (clamped < SPACE_AUTOCRUISE_START) {
       this.pausedByReverseScrub = false;
       this.userPausedCruise = false;
     } else {
-      // Jumping into a space chapter allows cruise unless explicitly paused
       this.pausedByReverseScrub = false;
     }
     if (!instant) {
@@ -156,17 +151,16 @@ export class SmoothTimelineController {
     if (!this.touchActive && Math.abs(this.touchVelocityPx) > 0.5) {
       const deltaProgress = (this.touchVelocityPx * dt) / this.maxScrollPx;
       this.applyUserDelta(deltaProgress);
-      this.touchVelocityPx *= Math.exp(-6.5 * dt);
+      this.touchVelocityPx *= Math.exp(-4.8 * dt);
       if (Math.abs(this.touchVelocityPx) <= 0.5) {
         this.touchVelocityPx = 0;
       }
     }
 
-    // Decay user input activity
-    this.inputActivity *= Math.exp(-5.0 * dt);
-
-    // Space-flight auto-cruise logic (1.8s time-based ease-in, 0.6s ease-out)
-    const inSpaceRegime = this.currentProgress >= SPACE_AUTOCRUISE_START && this.targetProgress >= SPACE_AUTOCRUISE_START - 0.001;
+    // Space-flight auto-cruise logic (1.8s ease-in, 0.6s ease-out)
+    const inSpaceRegime =
+      this.currentProgress >= SPACE_AUTOCRUISE_START &&
+      this.targetProgress >= SPACE_AUTOCRUISE_START - 0.001;
     const baseCruiseRate = getAutoCruiseRateAt(this.currentProgress);
 
     const wantsCruise =
@@ -184,7 +178,6 @@ export class SmoothTimelineController {
       this.cruiseEase = Math.max(0, this.cruiseEase - dt / 0.6);
     }
 
-    // Smooth cubic ease on the wall-clock cruise envelope
     const easedEnvelope = this.cruiseEase * this.cruiseEase * (3 - 2 * this.cruiseEase);
 
     if (easedEnvelope > 0.0001 && baseCruiseRate > 0) {
@@ -193,22 +186,34 @@ export class SmoothTimelineController {
       this.syncWindowScroll(false);
     }
 
-    // Frame-rate independent critically-responsive exponential smoothing
+    // Analytical critically damped spring (exact for any refresh rate: 60Hz, 120Hz, 144Hz, 240Hz)
+    // Produces velvety acceleration AND deceleration with zero overshoot and crisp control
     const prevProgress = this.currentProgress;
-    const stiffness = this.reducedMotion
-      ? 24
-      : this.settleStiffness + (this.activeStiffness - this.settleStiffness) * this.inputActivity;
-    const alpha = 1 - Math.exp(-stiffness * dt);
+    if (this.reducedMotion) {
+      const alpha = 1 - Math.exp(-20 * dt);
+      this.currentProgress += (this.targetProgress - this.currentProgress) * alpha;
+      this.springVelocity = 0;
+    } else {
+      const omega = this.smoothOmega;
+      const delta = this.currentProgress - this.targetProgress;
+      const expTerm = Math.exp(-omega * dt);
+      const temp = (this.springVelocity + omega * delta) * dt;
+      this.springVelocity = (this.springVelocity - omega * temp) * expTerm;
+      this.currentProgress = clamp01(this.targetProgress + (delta + temp) * expTerm);
 
-    this.currentProgress += (this.targetProgress - this.currentProgress) * alpha;
-    if (Math.abs(this.targetProgress - this.currentProgress) < 1e-6) {
-      this.currentProgress = this.targetProgress;
+      if (
+        Math.abs(this.targetProgress - this.currentProgress) < 1e-6 &&
+        Math.abs(this.springVelocity) < 1e-5
+      ) {
+        this.currentProgress = this.targetProgress;
+        this.springVelocity = 0;
+      }
     }
 
     this.velocity = (this.currentProgress - prevProgress) / dt;
 
     // Smooth pointer parallax
-    const ptrAlpha = 1 - Math.exp(-7.0 * dt);
+    const ptrAlpha = 1 - Math.exp(-4.5 * dt);
     const ptrScale = this.reducedMotion ? 0 : 1;
     this.pointerX += (this.pointerTargetX * ptrScale - this.pointerX) * ptrAlpha;
     this.pointerY += (this.pointerTargetY * ptrScale - this.pointerY) * ptrAlpha;
@@ -266,12 +271,12 @@ export class SmoothTimelineController {
     if (deltaProgress === 0) return;
     this.hasInteracted = true;
     this.targetProgress = clamp01(this.targetProgress + deltaProgress);
-    this.inputActivity = 1;
 
-    // Scrolling backward pauses cruise so it never fights the user while inspecting a frame.
-    // Scrolling forward while paused by a backward scrub smoothly re-engages cruise (unless explicitly paused via Space/button).
     if (deltaProgress < 0) {
-      if (this.currentProgress >= SPACE_AUTOCRUISE_START || this.targetProgress >= SPACE_AUTOCRUISE_START) {
+      if (
+        this.currentProgress >= SPACE_AUTOCRUISE_START ||
+        this.targetProgress >= SPACE_AUTOCRUISE_START
+      ) {
         this.pausedByReverseScrub = true;
       }
     } else if (deltaProgress > 0) {
@@ -296,13 +301,15 @@ export class SmoothTimelineController {
 
     let deltaPx = e.deltaY;
     if (e.deltaMode === 1) {
-      deltaPx *= 32;
+      deltaPx *= 28;
     } else if (e.deltaMode === 2) {
-      deltaPx *= window.innerHeight * 0.85;
+      deltaPx *= window.innerHeight * 0.7;
     }
 
-    const clampedPx = Math.sign(deltaPx) * Math.min(Math.abs(deltaPx), 260);
-    const deltaProgress = (clampedPx * 1.05) / this.maxScrollPx;
+    // Softly compress fast mousewheel bursts while keeping small trackpad scrolls crisp and exact
+    const absPx = Math.abs(deltaPx);
+    const shapedPx = Math.sign(deltaPx) * Math.min(absPx, 140 + Math.sqrt(Math.max(0, absPx - 140)) * 5);
+    const deltaProgress = (shapedPx * this.wheelMultiplier) / this.maxScrollPx;
     this.applyUserDelta(deltaProgress);
   };
 
@@ -316,7 +323,6 @@ export class SmoothTimelineController {
     this.hasInteracted = true;
     this.lastSyncedScrollY = actualY;
     this.targetProgress = nextProgress;
-    this.inputActivity = 1;
     if (delta < 0 && nextProgress >= SPACE_AUTOCRUISE_START) {
       this.pausedByReverseScrub = true;
     }
@@ -337,20 +343,20 @@ export class SmoothTimelineController {
       case 'ArrowDown':
       case 'j':
         e.preventDefault();
-        this.applyUserDelta(0.015);
+        this.applyUserDelta(0.01);
         break;
       case 'ArrowUp':
       case 'k':
         e.preventDefault();
-        this.applyUserDelta(-0.015);
+        this.applyUserDelta(-0.01);
         break;
       case 'PageDown':
         e.preventDefault();
-        this.applyUserDelta(0.055);
+        this.applyUserDelta(0.04);
         break;
       case 'PageUp':
         e.preventDefault();
-        this.applyUserDelta(-0.055);
+        this.applyUserDelta(-0.04);
         break;
       case 'Home':
         e.preventDefault();
@@ -366,7 +372,7 @@ export class SmoothTimelineController {
         if (this.currentProgress >= SPACE_AUTOCRUISE_START) {
           this.toggleAutoCruise();
         } else {
-          this.applyUserDelta(0.045);
+          this.applyUserDelta(0.032);
         }
         break;
     }
@@ -399,8 +405,8 @@ export class SmoothTimelineController {
     this.lastTouchY = currentY;
     if (Math.abs(dy) > 0) {
       e.preventDefault();
-      this.touchVelocityPx = dy * 18;
-      this.applyUserDelta((dy * 1.25) / this.maxScrollPx);
+      this.touchVelocityPx = dy * 12;
+      this.applyUserDelta((dy * 0.85) / this.maxScrollPx);
     }
   };
 

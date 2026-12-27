@@ -1,10 +1,10 @@
 import {
   InstancedBufferAttribute,
-  AdditiveBlending, CylinderGeometry, DoubleSide, Group, MeshBasicNodeMaterial, PointLight,
+  AdditiveBlending, CylinderGeometry, DoubleSide, Group, MeshBasicNodeMaterial, PlaneGeometry, PointLight,
   Sprite, SpriteNodeMaterial, type Texture, type UniformNode,
 } from 'three/webgpu';
 import {
-  cos, float, instancedBufferAttribute, length, mix, sin, smoothstep,
+  cameraPosition, cos, dot, float, instancedBufferAttribute, length, mix, normalWorldGeometry, positionWorld, sin, smoothstep,
   texture, uniform, uv, varying, vec2, vec3,
 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
@@ -18,7 +18,7 @@ class PuffField {
   readonly heat = uniform(0);
   readonly sprite: Sprite;
 
-  constructor(map: Texture, count: number, mode: 'vent' | 'deluge' | 'deck' | 'rcs', clock: UniformNode<'float'>) {
+  constructor(map: Texture, count: number, mode: 'vent' | 'deluge' | 'rcs', clock: UniformNode<'float'>) {
     const random = randomSequence(count);
     const data = Float32Array.from({ length: count * 4 }, random);
     const seed = instancedBufferAttribute<'vec4'>(new InstancedBufferAttribute(data, 4), 'vec4');
@@ -30,16 +30,17 @@ class PuffField {
 
     // --- Advect each billboard in the emitting object's local coordinates ---
     if (mode === 'deluge') {
-      material.positionNode = vec3(cos(a).mul(radius).mul(39), life.pow(2).mul(seed.w).mul(23).add(1.8),
-        sin(a).mul(radius).mul(45).add(side.mul(life).mul(9)));
-      material.scaleNode = vec2(life.mul(18).add(4).mul(seed.w.add(0.65)));
+      const travel = life.mul(1.74).min(1);
+      const spread = life.smoothstep(0.08, 0.96);
+      const roll = sin(travel.mul(Math.PI)).mul(seed.w).mul(3.1);
+      material.positionNode = vec3(cos(a).mul(spread).mul(28), life.pow(1.7).mul(seed.w).mul(9).add(1.64).add(roll),
+        side.mul(radius).mul(57).add(sin(a).mul(spread).mul(9)));
+      const size = life.mul(17).add(2.8).mul(seed.w.add(0.67));
+      material.scaleNode = vec2(size.mul(1.32), size);
     } else if (mode === 'vent') {
-      material.positionNode = vec3(life.mul(-9).add(-1.81), life.mul(-3).add(seed.w.step(0.5).mul(13)).add(29),
+      material.positionNode = vec3(life.mul(-6.7).add(-1.95), life.pow(1.4).mul(-5.7).add(seed.w.step(0.5).mul(13)).add(29),
         sin(a).mul(radius).mul(2));
       material.scaleNode = vec2(life.mul(4).add(0.46));
-    } else if (mode === 'deck') {
-      material.positionNode = vec3(cos(a).mul(seed.y).mul(163), seed.w.mul(18), sin(a).mul(seed.y).mul(163));
-      material.scaleNode = vec2(seed.z.mul(41).add(21), seed.w.mul(17).add(11));
     } else {
       material.positionNode = vec3(side.mul(life.mul(6).add(2)), life.mul(-2).add(33), cos(a).mul(radius));
       material.scaleNode = vec2(life.mul(2.6).add(0.47));
@@ -49,13 +50,16 @@ class PuffField {
     const coords = uv().mul(0.48).add(varying(seed.xy));
     const cloud = texture(map, coords).r.mul(0.75).add(texture(map, coords.mul(3.1)).r.mul(0.25));
     const d = length(uv().sub(0.5)).mul(2);
-    const density = cloud.mul(1.32).sub(d.mul(0.73)).add(grain.sub(0.5).mul(0.13));
-    const fade = mode === 'deck' ? float(1) : sin(varying(life).mul(Math.PI));
-    const hot = mode === 'deck' ? varying(seed.y).mul(-6).exp() : varying(life).mul(-4.3).exp();
-    const ambient = mode === 'deluge' ? vec3(0.138, 0.159, 0.192) : vec3(0.35, 0.45, 0.61);
-    material.colorNode = ambient.mul(cloud.add(uv().y).pow(2)).add(vec3(4.9, 1.36, 0.27)
-      .mul(this.heat).mul(hot).mul(float(1.5).sub(uv().y)));
-    material.opacityNode = smoothstep(0.04, 0.48, density).mul(float(1).sub(smoothstep(0.77, 1, d)))
+    const density = cloud.mul(1.43).sub(d.mul(0.8)).add(grain.sub(0.5).mul(0.115));
+    const age = varying(life);
+    const fade = smoothstep(0, 0.085, age).mul(float(1).sub(smoothstep(0.59, 1, age)));
+    const hot = age.mul(-5.7).exp().mul(this.heat);
+    const scatter = cloud.mul(0.53).add(uv().y.mul(0.64)).pow(2);
+    const silver = mode === 'deluge' ? vec3(0.135, 0.144, 0.17) : vec3(0.29, 0.34, 0.41);
+    const rim = float(1).sub(smoothstep(0.02, 0.5, density));
+    material.colorNode = mix(vec3(0.011, 0.018, 0.031), silver, scatter)
+      .add(vec3(2.9, 0.73, 0.114).mul(hot).mul(rim.add(0.45)).mul(float(1.46).sub(uv().y)));
+    material.opacityNode = smoothstep(0.023, 0.34, density).mul(float(1).sub(smoothstep(0.75, 1, d)))
       .mul(fade).mul(this.opacity);
     this.sprite = new Sprite(material);
     this.sprite.count = count;
@@ -79,7 +83,9 @@ export class PlumeAndSmoke {
   private readonly light = new PointLight(0xff9c53, 0, 95);
   private readonly vent: PuffField;
   private readonly deluge: PuffField;
-  private readonly deck: PuffField;
+  private readonly deck = new Group();
+  private readonly deckOpacity = uniform(0);
+  private readonly deckHeat = uniform(0);
   private readonly rcs: PuffField;
 
   constructor(vehicle: RocketModel, pad: Group, scene: Group, map: Texture) {
@@ -89,16 +95,38 @@ export class PlumeAndSmoke {
     this.light.position.y = -1.6;
     this.vent = new PuffField(map, 45, 'vent', this.clock);
     this.deluge = new PuffField(map, 178, 'deluge', this.clock);
-    this.deck = new PuffField(map, 164, 'deck', this.clock);
     this.rcs = new PuffField(map, 32, 'rcs', this.clock);
     vehicle.booster.add(this.vent.sprite, this.rcs.sprite);
     pad.add(this.deluge.sprite);
-    scene.add(this.deck.sprite);
+    scene.add(this.deck);
+
+    // --- Three windswept strata with a localized pool of transmitted engine light ---
+    for (let i = 0; i < 3; i++) {
+      const mat = new MeshBasicNodeMaterial({ transparent: true, side: DoubleSide, depthWrite: false });
+      mat.forceSinglePass = true;
+      const wind = vec2(this.clock.mul(0.0024 + i * 0.0003), i * 0.37);
+      const drift = uv().mul(vec2(2.1, 4.5)).add(wind);
+      const broad = texture(map, drift).r;
+      const warp = drift.add(vec2(broad.mul(0.27), broad.mul(0.17)));
+      const ribbons = texture(map, warp.mul(vec2(1.58, 3.76))).r;
+      const wisp = texture(map, warp.mul(vec2(4.7, 12))).r;
+      const edge = broad.mul(0.49).add(ribbons.mul(0.34)).add(wisp.mul(0.17)).add(grain.sub(0.5).mul(0.047));
+      const radius = length(positionWorld.xz);
+      const transmitted = radius.mul(-0.029).exp().mul(this.deckHeat).mul(edge);
+      const height = positionWorld.y.sub(cameraPosition.y).abs();
+      const twilight = mix(vec3(0.009, 0.014, 0.038), vec3(0.094, 0.118, 0.176), ribbons.mul(wisp).mul(1.37));
+      mat.colorNode = twilight.add(vec3(2.08, 0.45, 0.051).mul(transmitted));
+      mat.opacityNode = edge.smoothstep(0.316, 0.705).mul(float(1).sub(radius.smoothstep(173, 408)))
+        .mul(height.smoothstep(2, 29)).mul(this.deckOpacity);
+      const sheet = mesh(this.deck, new PlaneGeometry(830, 830), mat, 0, i * 10.5);
+      sheet.rotation.x = -Math.PI / 2;
+      sheet.renderOrder = 2;
+    }
 
     // --- Nest hot cores, a shock train and the turbulent mixing layer ---
     for (const vacuum of [false, true]) {
       for (let i = 0; i < 3; i++) {
-        const extent = (vacuum ? 21 : 35) * (1 + i * 0.23);
+        const extent = (vacuum ? 25 : 35) * (1 + i * 0.23);
         const mat = new MeshBasicNodeMaterial({ transparent: true, depthWrite: false,
           side: DoubleSide, blending: AdditiveBlending });
         const t = float(1).sub(uv().y);
@@ -106,14 +134,28 @@ export class PlumeAndSmoke {
         const ripple = sin(wave).mul(0.5).add(0.5);
         const noise = texture(map, vec2(uv().x.mul(2), t.mul(3).sub(this.clock.mul(1.9)))).r;
         const edge = smoothstep(0, 0.64, noise.add(0.53).sub(t).add(grain.mul(0.07)));
-        const core = vec3(2.9, 5.1, 8).mul(ripple.pow(3).add(0.34));
-        const outer = vacuum ? vec3(0.12, 0.46, 1.03) : vec3(1.53, 0.43, 0.069);
-        mat.colorNode = mix(core, outer, float(i / 2)).add(vec3(7.5, 5.7, 3.2).mul(t.mul(-9).exp()));
-        mat.opacityNode = uv().y.pow(1.5).mul(edge).mul(vacuum ? this.burn : this.ignition).mul(0.67 / (i + 1));
+        const view = cameraPosition.sub(positionWorld).normalize();
+        const column = dot(normalWorldGeometry, view).abs();
+        if (vacuum) {
+          // The bell supplies the brightest light. Rarefied gas expands
+          // freely without the sea-level shock train or a hard silhouette.
+          mat.forceSinglePass = true;
+          const ionized = mix(vec3(0.44, 0.25, 1.06), vec3(0.082, 0.46, 0.77), noise);
+          mat.colorNode = mix(vec3(1.69, 0.39, 0.081), ionized, t.smoothstep(0, 0.17));
+          mat.opacityNode = uv().y.pow(2.65).mul(column.pow(1.72)).mul(edge).mul(noise.add(0.21))
+            .mul(this.burn).mul(0.097 / (i + 1));
+        } else {
+          const core = vec3(2.9, 5.1, 8).mul(ripple.pow(3).add(0.34));
+          mat.colorNode = mix(core, vec3(1.53, 0.43, 0.069), float(i / 2))
+            .add(vec3(7.5, 5.7, 3.2).mul(t.mul(-9).exp()));
+          mat.opacityNode = uv().y.pow(1.5).mul(edge).mul(this.ignition)
+            .mul(column.smoothstep(0, 0.81)).mul(0.54 / (i + 1));
+        }
         const jet = mesh(vacuum ? this.vacuum : this.main,
-          new CylinderGeometry(1.15 + i * 0.29, (vacuum ? 3.9 : 1.6) * (i + 0.46), extent, 40, 72, true), mat, 0, -extent / 2);
+          new CylinderGeometry(vacuum ? 1.2 + i * 0.17 : 1.15 + i * 0.29,
+            (vacuum ? 5.8 : 1.6) * (i + 0.46), extent, 40, vacuum ? 12 : 72, true), mat, 0, -extent / 2);
         const vertices = jet.geometry.getAttribute('position');
-        for (let j = 0; j < vertices.count; j++) {
+        for (let j = 0; !vacuum && j < vertices.count; j++) {
           const y = 0.5 - vertices.getY(j) / extent;
           const shape = 1 - (0.56 - i * 0.21) * Math.abs(Math.sin(y * 20.5)) * (1 - y);
           vertices.setXYZ(j, vertices.getX(j) * shape, vertices.getY(j), vertices.getZ(j) * shape);
@@ -126,6 +168,8 @@ export class PlumeAndSmoke {
   update(state: TimelineState, aim: number, ascent: number) {
     const p = state.progress;
     this.clock.value = state.reducedMotion ? 0 : state.time;
+
+    // --- Track engine state and local illumination ---
     const ignition = ease(0.34, 0.352, p) * (1 - ease(0.496, 0.512, p));
     this.ignition.value = ignition;
     this.light.intensity = ignition * (1150 + Math.sin(this.clock.value * 47) * 70);
@@ -134,10 +178,14 @@ export class PlumeAndSmoke {
     this.burn.value = ease(0.529, 0.547, p) * (1 - ease(0.683, 0.712, p));
     this.vacuum.visible = this.burn.value > 0;
     this.vacuum.scale.y = Math.max(0.001, this.burn.value);
+
+    // --- Roll steam through the trench and pass through the cloud deck ---
     this.vent.set(0.39 * ease(0.29, 0.306, p) * (1 - ease(0.342, 0.355, p)));
     this.deluge.set(ease(0.34, 0.356, p) * (1 - ease(0.386, 0.44, p)), ignition * (1 - ease(0.356, 0.39, p)));
-    this.deck.set(0.82 * ease(0.4, 0.418, p) * (1 - ease(0.436, 0.46, p)), 0.52);
-    this.deck.sprite.position.y = 282 - ascent - aim;
+    this.deckOpacity.value = 0.63 * ease(0.385, 0.407, p) * (1 - ease(0.436, 0.46, p));
+    this.deck.visible = this.deckOpacity.value > 0;
+    this.deck.position.y = 252 - ascent - aim;
+    this.deckHeat.value = ignition * ease(274, 291, ascent) * (1 - ease(291, 399, ascent));
     this.rcs.set(ease(0.51, 0.516, p) * (1 - ease(0.528, 0.548, p)));
   }
 }

@@ -6,29 +6,31 @@ import type { TimelineState } from '../timeline/types.ts';
 // from the booster nozzle plane along the flight axis. Bias is in NDC.
 const keys = [
   // scroll, azimuth, elevation, distance, vertical FOV, aim, bias X, bias Y
-  [0, -1.8, -0.67, 115, 62, 8, 0, 0],
-  [ACTS[1].start, -1.64, -0.39, 121, 65, 9, 0, 0],
-  [0.126, -1.36, -0.49, 138, 60, 10, 0, 0],
-  [ACTS[2].start, -1.04, 0.05, 118, 49, 5, 0.28, -0.02],
-  [0.205, -0.68, 0.32, 78, 43, 6, 0.38, 0],
-  [0.25, -0.02, 0.18, 96, 45, 18, 0.38, 0],
-  [0.307, 0.82, 0.04, 95, 43, 28, 0.36, 0],
-  [ACTS[3].start, 1.12, -0.29, 71, 56, 24, 0.13, 0],
-  [0.36, 1.22, -0.33, 73, 57, 23, 0.05, 0.06],
-  [0.403, 0.74, -0.42, 106, 49, 19, -0.02, 0.07],
-  [ACTS[4].start, 0.13, -0.19, 169, 48, 6, -0.24, 0.21],
-  [0.497, -0.12, -0.06, 202, 48, 2, -0.27, 0.29],
-  [0.528, -0.28, -0.11, 130, 48, 32, -0.25, 0.14],
-  [0.565, -0.54, -0.2, 57, 45, 43, -0.22, 0],
-  [ACTS[5].start, -0.67, -0.23, 43, 45, 44, -0.1, -0.07],
-  [0.648, 0.23, -0.07, 75, 50, 44, 0.06, -0.24],
-  [0.703, 0.76, 0.18, 60, 46, 45, 0.24, -0.19],
-  [ACTS[6].start, 0.82, 0.22, 49, 43, 46, 0.34, -0.1],
-  [0.796, 0.27, 0.06, 63, 47, 47, 0.28, -0.19],
-  [ACTS[7].start, -0.49, -0.17, 27, 48, 49, 0.27, 0],
-  [0.92, -0.26, 0.02, 22, 48, 49, -0.17, -0.05],
-  [0.965, 0.38, 0.16, 17, 53, 49, -0.67, -0.25],
-  [1, 0.69, 0.19, 12, 56, 49, -2.46, -0.63],
+  [0, -0.53, -0.87, 114, 60, 8, 0, 0],
+  [ACTS[1].start, -0.49, -0.79, 100, 59, 8, 0, 0],
+  [0.126, -0.445, -0.54, 83, 56, 7, 0.12, -0.05],
+  [ACTS[2].start, -0.396, -0.145, 64, 49, 6, 0.34, -0.09],
+  [0.209, -0.349, -0.11, 51, 46, 5, 0.37, -0.05],
+  [0.25, -0.302, -0.18, 74, 45, 16, 0.37, -0.02],
+  [0.307, -0.237, -0.265, 91, 44, 28, 0.36, 0],
+  [ACTS[3].start, -0.201, -0.32, 78, 51, 26, 0.16, 0],
+  [0.36, -0.18, -0.34, 81, 52, 24, 0.11, 0.025],
+  [0.409, -0.126, -0.29, 111, 50, 22, 0.145, 0.1],
+  [0.435, -0.098, -0.236, 139, 49, 17, 0.14, 0.16],
+  [ACTS[4].start, -0.071, -0.18, 186, 48, 6, 0.055, 0.24],
+  [0.495, -0.034, -0.132, 217, 48, 2, -0.08, 0.25],
+  [0.524, -0.004, -0.11, 147, 47, 28, -0.235, 0.17],
+  [0.558, 0.03, -0.094, 65, 45, 43, -0.29, 0.04],
+  [ACTS[5].start, 0.054, -0.081, 45, 44, 43, -0.195, -0.04],
+  [0.648, 0.126, -0.046, 63, 47, 43, 0.11, -0.19],
+  [0.703, 0.182, -0.024, 56, 46, 43, 0.19, -0.16],
+  [ACTS[6].start, 0.211, -0.012, 53, 45, 43, 0.23, -0.19],
+  [0.792, 0.276, 0.014, 48, 45, 44, 0.27, -0.22],
+  [0.835, 0.322, 0.028, 35, 45, 48.5, 0.25, -0.245],
+  [ACTS[7].start, 0.348, 0.033, 31, 45, 49, 0.15, -0.31],
+  [0.905, 0.396, 0.041, 28, 46, 49, -0.045, -0.35],
+  [0.945, 0.438, 0.047, 25, 47, 49, -0.24, -0.365],
+  [1, 0.495, 0.054, 14, 49, 49, -0.35, -0.38],
 ];
 
 const DEG = Math.PI / 180;
@@ -67,28 +69,35 @@ export class CameraRig {
     this.mx = state.reducedMotion ? 0 : this.mx + (state.pointerX - this.mx) * damp;
     this.my = state.reducedMotion ? 0 : this.my + (state.pointerY - this.my) * damp;
     const shake = state.reducedMotion ? 0 : 0.16 * ease(0.34, 0.355, p) * (1 - ease(0.355, 0.395, p));
-    const az = path[1] + this.mx * 0.048, el = path[2] - this.my * 0.032;
+    const az = path[1] + this.mx * 0.022, el = path[2] - this.my * 0.012;
     const cam = this.camera;
-    const portrait = ease(1.2, 0.46, cam.aspect);
-    const r = path[3] * (1 + portrait * (0.14 + 0.48 * ease(0.41, 0.52, p)));
-    cam.position.set(r * Math.cos(el) * Math.sin(az), r * Math.sin(el), r * Math.cos(el) * Math.cos(az));
-    this.look.set(shake * Math.sin(state.time * 83), shake * Math.cos(state.time * 67), 0);
+    const portrait = ease(1.23, 0.72, cam.aspect);
+    const narrow = Math.max(0, 0.86 / cam.aspect - 1);
+    const r = path[3] * (1 + 0.36 * portrait + narrow * ease(0.4, 0.55, p));
+    const floor = -path[5] - 3.4 - 80 * ease(0.355, 0.399, p);
+    const lift = Math.max(0, floor - r * Math.sin(el));
+    const height = r * Math.sin(el) + lift;
+    const horizontal = r * Math.cos(el);
+    cam.position.set(horizontal * Math.sin(az), height, horizontal * Math.cos(az));
+    this.look.set(0, lift * (1 - ease(0.132, 0.17, p)), 0);
+    this.look.x = shake * Math.sin(state.time * 83);
+    this.look.y += shake * Math.cos(state.time * 67);
     cam.lookAt(this.look);
 
     // --- Shift the lens without skewing the orbit ---
     cam.fov = path[4];
     cam.updateProjectionMatrix();
     const m = cam.projectionMatrix.elements;
-    m[8] = -path[6] * (1 - portrait * 0.72 * (1 - ease(0.925, 1, p))) - this.mx * 0.022;
-    m[8] += portrait * ease(0.955, 1, p) * 0.83;
-    m[9] = -path[7] + this.my * 0.019;
-    // Dolly physically past the probe. Extreme lens shifts would stretch the
-    // distant planet into an ellipse as the surveyor exits the frame.
-    const dolly = ease(0.85, 0.95, p);
-    cam.translateX(m[8] * r * dolly / m[0]);
-    cam.translateY(m[9] * r * dolly / m[5]);
-    m[8] *= 1 - dolly;
-    m[9] *= 1 - dolly;
+    const mobileLift = ease(0.152, 0.193, p) * (1 - ease(0.563, 0.604, p))
+      + ease(0.7, 0.748, p) * (1 - ease(0.811, 0.868, p));
+    m[8] = -path[6] * (1 - portrait * 0.74) - this.mx * 0.016;
+    m[9] = -path[7] - portrait * mobileLift * 0.34 + this.my * 0.014;
+
+    // --- Pass the near side of the deployed array on one continuous dolly ---
+    // Move the camera in metres. Keep the optical axis steady as the nearby
+    // probe moves out of frame much faster than the distant ring system.
+    const pass = ease(0.928, 1, p);
+    cam.translateX(24 * pass * pass);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     cam.updateMatrixWorld();
   }

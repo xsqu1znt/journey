@@ -12,6 +12,7 @@ import { Starfield } from '../scene/effects/Starfield.ts';
 import { PlumeAndSmoke } from '../scene/effects/PlumeAndSmoke.ts';
 import { SpaceJellyfish } from '../scene/effects/SpaceJellyfish.ts';
 import { turbulence } from '../scene/effects/noise.ts';
+import { makeEnvironment } from './envMap.ts';
 import { PostProcessing } from './postProcessing.ts';
 
 class Flight {
@@ -27,31 +28,44 @@ class Flight {
   readonly veil = new SpaceJellyfish(this.map);
   readonly sun = new DirectionalLight(0xffdeb8, 3.4);
   readonly rim = new DirectionalLight(0x9fcfff, 4.1);
-  readonly fill = new HemisphereLight(0xbad6ff, 0x53413f, 0.84);
+  readonly fill = new HemisphereLight(0x9cb9ef, 0x4b566e, 0.13);
+  readonly environment: ReturnType<typeof makeEnvironment>;
 
-  constructor() {
+  constructor(renderer: WebGPURenderer) {
+    this.environment = makeEnvironment(renderer);
+    this.scene.environment = this.environment.texture;
     this.scene.add(this.sky.root, this.pad.root, this.rocket.root, this.air, this.planets.root, this.sun, this.rim, this.fill);
-    this.rocket.stack.add(this.veil.root);
+    this.rocket.booster.add(this.veil.root);
   }
 
   update(state: TimelineState) {
     const p = state.progress;
+
+    // --- Lock camera, targets and flight axis to the same timeline sample ---
     this.rig.update(state);
+    this.planets.update(state, this.rig);
     const aim = this.rig.path[5];
-    // Compress ascent into the local camera volume and keep the vehicle near the origin.
+
+    // --- Compress ascent into the local tracking volume ---
     const ascent = 640 * Math.pow(Math.max(0, (Math.min(p, 0.46) - 0.355) / 0.105), 2);
-    this.pad.update(state, aim, ascent);
-    this.rocket.update(p, aim);
+    this.rocket.update(p, aim, this.rig.camera.position, this.planets.destination);
+    this.pad.update(state, aim, ascent, this.rocket.axis);
     this.sky.update(state, this.rig.camera);
     this.plume.update(state, aim, ascent);
     this.veil.update(state);
-    this.planets.update(state, this.rig);
 
-    const dawn = ease(0.295, 0.476, p);
-    this.sun.intensity = 1.77 + dawn * 3.32;
-    this.sun.position.set(0.76, 0.64, 0.43).applyQuaternion(this.rig.camera.quaternion);
-    this.rim.position.set(-0.81, 0.43, -0.67).applyQuaternion(this.rig.camera.quaternion);
-    this.fill.intensity = 0.95 - 0.64 * dawn;
+    // --- Cross from sodium work lights through blue Earthshine into backlight ---
+    const dawn = ease(0.33, 0.477, p);
+    const orbit = ease(0.46, 0.624, p);
+    const coast = ease(0.688, 0.805, p);
+    const beyond = ease(0.83, 0.948, p);
+    this.scene.environmentIntensity = 0.36 + 0.48 * dawn + 0.39 * orbit - 0.62 * coast - 0.24 * beyond;
+    this.scene.environmentRotation.y = 0.23 * dawn + 0.44 * orbit + 0.18 * beyond;
+    this.sun.intensity = 0.34 + 4.35 * dawn - 0.84 * beyond;
+    this.sun.position.set(0.73, 0.68, 0.4 - beyond * 1.26).applyQuaternion(this.rig.camera.quaternion);
+    this.rim.intensity = 1.25 + 1.74 * dawn - 1.14 * coast;
+    this.rim.position.set(-0.81, 0.43 - 0.62 * orbit, -0.67 + 0.92 * beyond).applyQuaternion(this.rig.camera.quaternion);
+    this.fill.intensity = 0.105 + 0.105 * dawn - 0.17 * coast;
   }
 
   dispose() {
@@ -68,6 +82,8 @@ class Flight {
     for (const geometry of geometries) geometry.dispose();
     this.planets.earthTexture.dispose();
     this.planets.moonTexture.dispose();
+    this.scene.environment = null;
+    this.environment.dispose();
     this.map.dispose();
     this.scene.clear();
   }
@@ -102,7 +118,7 @@ export class JourneyEngine {
     renderer.toneMapping = ACESFilmicToneMapping;
     renderer.domElement.setAttribute('aria-hidden', 'true');
     this.container.appendChild(renderer.domElement);
-    const flight = this.flight = new Flight();
+    const flight = this.flight = new Flight(renderer);
     flight.rig.camera.coordinateSystem = renderer.coordinateSystem;
     this.resize(this.container.clientWidth || window.innerWidth, this.container.clientHeight || window.innerHeight);
     this.post = new PostProcessing(renderer, flight.scene, flight.rig.camera);

@@ -68,11 +68,11 @@ body {
   height: 100% !important;
 }
 
-/* Virtual scroll track (2000lvh set by SmoothTimelineController) */
+/* Virtual scroll track (4800lvh set by SmoothTimelineController) */
 #scroll-track {
   position: relative;
   width: 1px;
-  height: 2000lvh;
+  height: 4800lvh;
   pointer-events: none;
   z-index: -1;
 }
@@ -95,14 +95,19 @@ body {
 /* Story Beat Positioning & Safe Zones */
 .story-beat {
   position: absolute;
+  opacity: 0;
+  visibility: hidden;
+  will-change: opacity;
+  pointer-events: none;
+  user-select: none;
+}
+
+.beat-kinetic {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  opacity: 0;
-  visibility: hidden;
-  will-change: opacity, transform, filter;
-  pointer-events: none;
-  user-select: none;
+  align-items: inherit;
+  will-change: transform;
 }
 
 .story-beat.is-active {

@@ -66,8 +66,7 @@ export class PostProcessing {
   }
 
   render(p: number) {
-    const weight = ease(0.166, 0.206, p) * (1 - ease(0.407, 0.474, p))
-      + ease(0.521, 0.567, p) * (1 - ease(0.824, 0.89, p));
+    const weight = ease(0.166, 0.206, p) * (1 - ease(0.38, 0.421, p));
     const active = weight > 0 && this.nearby ? this.nearby : this.plain;
     active.weight.value = 0.59 * weight;
     try {

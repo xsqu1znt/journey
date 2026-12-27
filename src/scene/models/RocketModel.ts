@@ -1,13 +1,20 @@
-import { DoubleSide, Group, MeshBasicNodeMaterial, RingGeometry, TorusGeometry, type Texture } from 'three/webgpu';
-import { abs, cos, mix, positionLocal, sin, texture, uniform, uv, vec2, vec3 } from 'three/tsl';
+import {
+  DoubleSide, Group, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial,
+  RingGeometry, TorusGeometry, Vector3, type Texture,
+} from 'three/webgpu';
+import { abs, bumpMap, cos, float, mix, output, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
 import { batch, beam, box, drum, group, mesh, metal, profile, sphere } from '../geometry.ts';
 
 export const VACUUM_EXIT = 32.9;
 const tau = Math.PI * 2;
+const vertical = new Vector3(0, 1, 0);
 
 export class RocketModel {
   readonly root = new Group();
+  readonly axis = new Vector3(0, 1, 0);
+  private readonly sightline = new Vector3();
+  private readonly bearing = new Vector3();
   readonly stack = group(this.root);
   readonly booster = group(this.stack);
   private readonly interstage = group(this.booster);
@@ -19,27 +26,69 @@ export class RocketModel {
   private readonly hinges: Group[] = [];
   private readonly dish = group(this.probe, 0, 1.7, 1.08);
   private readonly heat = uniform(0);
-  private readonly carbon = metal(0x323d49, 0.45, 0.38);
+  private readonly frost = uniform(0);
+  private readonly carbon = new MeshPhysicalNodeMaterial({ metalness: 0.34, anisotropy: 0.42, clearcoat: 0.19, clearcoatRoughness: 0.3 });
+  private readonly composite = metal(0x202c39, 0.33, 0.36);
+  private readonly inconel = metal(0x766c67, 0.78, 0.32);
   private readonly titanium = metal(0xc6cdd6, 0.72, 0.29);
   private readonly black = metal(0x10161e, 0.23, 0.53);
-  private readonly gold = metal(0xe29a36, 0.54, 0.33);
+  private readonly gold = metal(0xe29a36, 0.81, 0.32);
 
   constructor(map: Texture) {
-    this.root.rotation.order = 'YZX';
-    const weave = sin(uv().x.mul(420)).mul(cos(uv().y.mul(890)));
-    this.carbon.colorNode = vec3(0.035, 0.051, 0.071).mul(weave.mul(0.19).add(1));
-    this.carbon.roughnessNode = weave.mul(0.07).add(0.39);
-    const crinkle = texture(map, positionLocal.xy.mul(1.3)).r;
-    this.gold.colorNode = vec3(1, 0.52, 0.082).mul(crinkle.mul(1.8).pow(2));
-    this.gold.roughnessNode = crinkle.mul(0.48).add(0.12);
+    // --- Wound pressure shells, overlapping joints and insulated dome edges ---
+    const y = positionLocal.y;
+    const winding = vec2(uv().x.mul(180), y.mul(14));
+    const weave = sin(winding.x.add(winding.y).mul(tau)).mul(cos(winding.x.sub(winding.y).mul(tau)))
+      .mul(float(1).sub(winding.y.fwidth().smoothstep(0.12, 0.55)));
+    const grain = texture(map, vec2(uv().x.mul(2), y.mul(0.23))).r;
+    const seam = y.add(0.19).div(2.46).fract().sub(0.5).abs().smoothstep(0.486, 0.498);
+    const end = y.sub(4.4).abs().min(y.sub(30.54).abs()).min(y.sub(37.32).abs()).min(y.sub(44).abs());
+    const ice = end.add(grain.mul(1.45)).mul(-0.8).exp().mul(1.19).min(0.8).mul(this.frost);
+    const char = float(1).sub(y.add(grain.mul(1.7)).smoothstep(2.8, 6));
+    const graphite = vec3(0.022, 0.031, 0.045).mul(weave.mul(0.21).add(grain.mul(0.53)).add(0.72));
+    this.carbon.colorNode = mix(mix(graphite, vec3(0.009, 0.007, 0.006), char),
+      vec3(0.57, 0.66, 0.72), ice).mul(float(1).sub(seam.mul(0.62)));
+    this.carbon.roughnessNode = grain.mul(0.16).add(0.235).add(weave.mul(0.07))
+      .add(ice.mul(0.43)).add(seam.mul(0.16)).add(char.mul(0.31));
+    this.carbon.metalnessNode = float(0.34).mul(float(1).sub(ice));
+    this.composite.colorNode = graphite;
+
+    // --- Brushed alloy and heat oxidation ---
+    const brush = texture(map, vec2(uv().x.mul(0.68), y.mul(3.6))).r;
+    this.titanium.roughnessNode = brush.mul(0.23).add(0.17);
+    const temper = sin(y.mul(10.4).add(grain.mul(2.4))).mul(0.5).add(0.5);
+    this.inconel.colorNode = mix(vec3(0.115, 0.124, 0.176), vec3(0.36, 0.197, 0.103), temper)
+      .mul(brush.mul(0.47).add(0.65));
+    this.inconel.roughnessNode = brush.mul(0.26).add(0.19);
+
+    // --- Creased aluminized Kapton. TSL bumpMap takes forward differences
+    // of the height field in screen space before lighting each facet. ---
+    const foil = vec2(positionLocal.x.add(positionLocal.z.mul(0.63)), y.sub(positionLocal.z.mul(0.41)));
+    const pleats = texture(map, foil.mul(vec2(0.59, 0.29))).r.sub(0.48).abs();
+    const crinkle = pleats.add(texture(map, foil.mul(1.38)).r.mul(0.28));
+    this.gold.normalNode = bumpMap(crinkle, float(3.15));
+    this.gold.colorNode = vec3(0.99, 0.54, 0.097).mul(crinkle.mul(0.51).add(0.73));
+    this.gold.roughnessNode = crinkle.mul(0.36).add(0.17);
+
+    // --- Build the independent stages ---
     this.buildBooster();
     this.buildUpper();
     this.buildSurveyor();
+
+    // --- Preserve colour in subpixel solar glints before the bloom pass ---
+    const peak = output.r.max(output.g).max(output.b);
+    const highlight = vec4(output.rgb.div(peak.sub(0.7).max(0).mul(0.45).add(1)), output.a);
+    this.root.traverse(part => {
+      if (part instanceof Mesh && part.material instanceof MeshStandardNodeMaterial) {
+        part.material.outputNode = highlight;
+      }
+    });
   }
 
   private buildBooster() {
     const { booster, carbon, titanium, black } = this;
     const alloy = metal(0x58617c, 0.82, 0.25);
+    const chrome = metal(0xdbe3f1, 0.97, 0.14);
     const copper = metal(0xa56c49, 0.7);
     const lining = new MeshBasicNodeMaterial({ side: DoubleSide });
     lining.colorNode = vec3(0.019, 0.009, 0.007);
@@ -48,7 +97,13 @@ export class RocketModel {
     drum(booster, carbon, 2, 29.95, 17.02);
     drum(booster, black, 2.08, 0.87, 1.69, 2, 8);
     for (const y of [1.44, 2.38, 4.1, 9.5, 15.55, 16, 23.2, 30.46, 31.92]) {
-      drum(booster, titanium, 2.025, y === 15.55 ? 0.34 : 0.103, y);
+      drum(booster, y === 15.55 ? chrome : titanium, 2.025, y === 15.55 ? 0.34 : 0.103, y);
+      if (y === 2.38 || y === 15.55 || y === 31.92) {
+        for (let j = 0; j < 36; j++) {
+          const x = Math.sin(j * tau / 36), z = Math.cos(j * tau / 36);
+          beam(booster, titanium, 0.043, 2.018 * x, y, 2.018 * z, 2.066 * x, y, 2.066 * z);
+        }
+      }
     }
     for (const z of [-2, 2]) {
       box(booster, titanium, 0.185, 28.7, 0.106, 0, 16.7, z);
@@ -74,7 +129,7 @@ export class RocketModel {
     for (let i = 0; i < 9; i++) {
       const a = i * tau / 8, r = i === 8 ? 0 : 1.34;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const bell = profile(booster, alloy, [[0.49, 0], [0.42, 0.28], [0.31, 0.58], [0.14, 0.87], [0.21, 1], [0.21, 1.4]]);
+      const bell = profile(booster, this.inconel, [[0.49, 0], [0.42, 0.28], [0.31, 0.58], [0.14, 0.87], [0.21, 1], [0.21, 1.4]]);
       bell.position.set(x, 0, z);
       const liner = profile(booster, lining, [[0.456, 0], [0.11, 0.85], [0, 0.88]]);
       liner.position.set(x, 0, z);
@@ -107,13 +162,27 @@ export class RocketModel {
       box(upper, titanium, 0.56, 0.78, 0.32, x * 1.99, 43.37, z * 1.99).rotation.y = a;
       for (const y of [43.19, 43.55]) beam(upper, black, 0.128, x * 2, y, z * 2, x * 2.31, y, z * 2.31);
     }
+    // --- Twin feed lines, insulated harness and thrust frame ---
+    for (const side of [-1, 1]) {
+      const z = 1.92 * side;
+      box(upper, black, 0.42, 7.39, 0.19, -0.57, 40.5, z);
+      for (const x of [-0.68, -0.49]) beam(upper, titanium, 0.049, x, 36.54, z * 1.042, x, 44.08, z * 1.042);
+      for (let j = 0; j < 9; j++) box(upper, black, 0.36, 0.073, 0.125, -0.58, 36.9 + j * 0.86, z * 1.05);
+    }
+    for (let i = 0; i < 12; i++) {
+      const x = Math.sin(i * tau / 12), z = Math.cos(i * tau / 12);
+      beam(upper, titanium, 0.061, x * 1.74, 36.18, z * 1.74, x * 0.51, 35.4, z * 0.51);
+      beam(upper, black, 0.106, x * 1.47, 36.25, z * 1.47, x * 1.39, 35.89, z * 1.39);
+    }
     batch(upper);
 
     // --- Deployable radiatively cooled extension ---
-    const ceramic = metal(0x392c32, 0.39, 0.48);
+    const ceramic = metal(0x392c32, 0.73, 0.42);
+    ceramic.colorNode = this.inconel.colorNode;
+    ceramic.roughnessNode = this.inconel.roughnessNode;
     ceramic.side = DoubleSide;
     const lip = positionLocal.y.add(3.1).abs().mul(-4).exp();
-    ceramic.emissiveNode = mix(vec3(1.47, 0.067, 0.008), vec3(5, 1.26, 0.18), lip)
+    ceramic.emissiveNode = mix(vec3(0.97, 0.024, 0.003), vec3(3.85, 0.46, 0.046), lip)
       .mul(this.heat).mul(sin(positionLocal.y.mul(104)).mul(0.09).add(1));
     profile(this.nozzle, ceramic, [[1.64, -3.1], [1.61, -2.94], [1.43, -2.21], [1.12, -1.52],
       [0.73, -0.97], [0.42, -0.68], [0.39, -0.56], [0.52, -0.23], [0.52, 0]]);
@@ -139,14 +208,17 @@ export class RocketModel {
   }
 
   private buildSurveyor() {
-    const { probe, black, titanium, gold, carbon } = this;
+    const { probe, black, titanium, gold, composite } = this;
     // --- Foil-wrapped bus and baffled optical instrument ---
     drum(probe, gold, 1.36, 2.75, 1.5, 1.36, 8);
+    drum(probe, black, 0.89, 0.19, 0.056);
+    drum(probe, titanium, 0.7, 0.061, -0.058);
+    drum(probe, black, 0.54, 0.057, -0.104);
     for (const y of [0.21, 2.83, 3.32]) drum(probe, titanium, 1.39, 0.12, y, 1.39, 8);
     const lens = metal(0x164a69, 0.48, 0.085);
     for (const s of [-1, 1]) {
       const tube = group(probe, s * 0.65, 3.27);
-      drum(tube, carbon, 0.61, 4.65, 2.28);
+      drum(tube, composite, 0.61, 4.65, 2.28);
       for (let i = 0; i < 7; i++) drum(tube, i % 3 ? black : titanium, 0.633, 0.135, 0.33 + i * 0.71);
       drum(tube, lens, 0.54, 0.08, 4.617);
       mesh(tube, new RingGeometry(0.48, 0.627, 40), titanium, 0, 4.68).rotation.x = -Math.PI / 2;
@@ -157,12 +229,20 @@ export class RocketModel {
       beam(probe, titanium, 0.035, Math.sin(a) * 1.36, 0.25, Math.cos(a) * 1.36,
         Math.sin(a) * 1.36, 2.95, Math.cos(a) * 1.36);
     }
+    for (const side of [-1, 1]) {
+      beam(probe, black, 0.146, side * 1.22, 1.75, 0, side * 1.51, 1.75, 0);
+      beam(probe, titanium, 0.087, side * 1.5, 1.75, -0.39, side * 1.5, 1.75, 0.39);
+    }
     batch(probe);
 
     // --- Accordion solar blankets and steerable high-gain antenna ---
-    const solar = metal(0x193f79, 0.44, 0.26);
-    const cell = abs(uv().mul(vec2(9, 15)).fract().sub(0.5));
-    solar.colorNode = mix(vec3(0.018, 0.069, 0.19), vec3(0.61, 0.48, 0.21), cell.x.max(cell.y).smoothstep(0.461, 0.495).mul(0.6));
+    const solar = new MeshPhysicalNodeMaterial({ metalness: 0.38, roughness: 0.24, clearcoat: 0.88, clearcoatRoughness: 0.09 });
+    const tile = uv().mul(vec2(8, 12));
+    const cell = abs(tile.fract().sub(0.5));
+    const grid = cell.x.max(cell.y).smoothstep(0.456, 0.496);
+    const contacts = cell.x.mul(8).fract().smoothstep(0.91, 1);
+    const glass = mix(vec3(0.006, 0.017, 0.054), vec3(0.013, 0.056, 0.16), tile.y.floor().mul(7).sin().mul(0.25).add(0.65));
+    solar.colorNode = mix(glass, vec3(0.43, 0.42, 0.36), grid.mul(0.54).add(contacts.mul(0.12)));
     for (let i = 0; i < 2; i++) {
       const s = i * 2 - 1;
       let panel = this.wings[i];
@@ -187,14 +267,34 @@ export class RocketModel {
     batch(this.dish);
   }
 
-  update(p: number, aim: number) {
+  update(p: number, aim: number, camera: Vector3, destination: Vector3) {
     // --- Stack and pitch the vehicle ---
     this.root.visible = p > 0.23;
-    if (!this.root.visible) return;
+    if (!this.root.visible) {
+      // The pad still reads this axis when scrubbing back before assembly.
+      this.axis.copy(vertical);
+      return;
+    }
     this.stack.position.y = -aim;
+    // The stack's local +Y is the nose. Turn toward +X, then away from
+    // the tracking camera. The view-plane component stays on the target
+    // bearing, irrespective of the camera dolly or off-axis lens.
+    const pitch = 1.01 * ease(0.377, 0.5, p) + 0.455 * ease(0.485, 0.654, p);
+    const yaw = 0.58 * ease(0.408, 0.65, p);
+    this.axis.set(Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw));
+    if (p > 0.686) {
+      const forward = this.sightline.copy(camera).normalize().negate();
+      const bearing = this.bearing.copy(destination);
+      bearing.addScaledVector(forward, -bearing.dot(forward)).normalize();
+      bearing.addScaledVector(forward, 0.49 + 0.17 * ease(0.805, 0.915, p)).normalize();
+      this.axis.lerp(bearing, ease(0.686, 0.73, p)).normalize();
+    }
+    this.root.quaternion.setFromUnitVectors(vertical, this.axis);
+    this.stack.rotation.y = 0.22 * ease(0.443, 0.63, p) - 0.29 * ease(0.79, 0.923, p);
+    this.frost.value = ease(0.284, 0.331, p) * (1 - ease(0.356, 0.405, p));
+
+    // --- Mate and release the booster ---
     const erect = ease(0.23, 0.269, p);
-    this.root.rotation.z = 0.91 * ease(0.373, 0.491, p) + 0.42 * ease(0.51, 0.66, p) - 1.14 * ease(0.795, 0.931, p);
-    this.root.rotation.y = -0.27 * ease(0.452, 0.595, p) + 0.81 * ease(0.64, 0.934, p);
     const separate = ease(0.51, 0.56, p);
     this.booster.visible = p < 0.574;
     this.booster.position.set((1 - erect) * 41 + 13 * separate, 11 * (1 - erect) - separate * 101, -21 * separate);
@@ -204,7 +304,7 @@ export class RocketModel {
 
     // --- Separate stages, discard fairings, and release the surveyor ---
     const discard = ease(0.53, 0.58, p);
-    const release = ease(0.79, 0.86, p);
+    const release = ease(0.807, 0.858, p);
     const mating = (1 - ease(0.271, 0.298, p)) * 71;
     this.upper.visible = p > 0.271 && p < 0.86;
     this.upper.position.y = mating - release * 69;

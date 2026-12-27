@@ -38,13 +38,13 @@ export class Starfield {
     const milkyWay = exp(lane.mul(-6)).mul(dust.mul(detail).pow(1.65)).mul(0.19)
       .mul(smoothstep(0.006, 0.075, lane).mul(0.63).add(0.37));
     const ridge = texture(map, vec2(ray.x, ray.z).mul(1.8)).r.mul(0.058).sub(0.026);
-    const above = smoothstep(ridge, ridge.add(0.003), ray.y);
+    const above = smoothstep(ridge.sub(0.012), ridge.add(0.021), ray.y);
     const horizon = exp(abs(ray.y).mul(-6.8));
-    const blue = vec3(0.0019, 0.005, 0.014).add(vec3(0.018, 0.045, 0.092).mul(horizon));
-    const sunset = vec3(0.55, 0.126, 0.038).mul(exp(abs(ray.y).mul(-18)))
-      .add(vec3(0.034, 0.105, 0.29).mul(horizon));
+    const blue = vec3(0.0019, 0.005, 0.014).add(vec3(0.012, 0.029, 0.064).mul(horizon));
+    const sunset = vec3(0.31, 0.088, 0.033).mul(exp(abs(ray.y).mul(-18)))
+      .add(vec3(0.019, 0.054, 0.142).mul(horizon));
     const night = vec3(0.001, 0.0025, 0.006).add(vec3(0.52, 0.69, 1).mul(milkyWay));
-    sky.colorNode = night.add(mix(vec3(0.001, 0.002, 0.004), blue, above).mul(this.air))
+    sky.colorNode = night.add(mix(vec3(0.005, 0.011, 0.024), blue, above).mul(this.air))
       .add(sunset.mul(this.dusk));
     mesh(this.root, new SphereGeometry(4600, 48, 32), sky).renderOrder = -20;
 
@@ -92,10 +92,10 @@ export class Starfield {
     const set = ease(ACTS[1].start, ACTS[1].end, p);
     this.clock.value = state.reducedMotion ? 0 : state.time;
     this.root.position.copy(camera.position);
-    this.stars.rotation.set(-0.14 - set * 0.42, -set * 0.34, -0.41 - set * 0.72);
-    this.phase.value = set * 0.39;
+    this.stars.rotation.set(-0.14 - set * 0.042, -set * 0.036, -0.41 - set * 0.068);
+    this.phase.value = set * 0.21;
     this.air.value = 1 - ease(0.39, 0.48, p);
     this.dusk.value = ease(0.31, 0.465, p) * (1 - ease(0.47, 0.57, p));
-    this.exposure.value = 1.35 - ease(0.15, 0.28, p) + 0.55 * ease(0.53, 0.65, p);
+    this.exposure.value = 1.17 - 0.9 * ease(0.118, 0.24, p) + 0.23 * ease(0.53, 0.65, p);
   }
 }

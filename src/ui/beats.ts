@@ -8,7 +8,14 @@ export type BeatPosition =
   | 'right-center'
   | 'left-top';
 
-export type EntranceStyle = 'exposure' | 'fade' | 'mask-rise';
+export type EntranceStyle =
+  | 'title-recede'
+  | 'horizon-rise'
+  | 'mask-rise'
+  | 'ascent-lift'
+  | 'lateral-right'
+  | 'lateral-left'
+  | 'exposure-push';
 
 export interface StoryBeat {
   id: string;
@@ -25,7 +32,7 @@ export interface StoryBeat {
   visibleAtLoad?: boolean;
   /** Stay visible at t = 1 without fading out. */
   holdAtEnd?: boolean;
-  /** Max headline measure in ch matching Opus 5.6 composition grid. */
+  /** Max headline measure in ch matching composition grid. */
   maxWidthCh: number;
   /** Whether this is the primary hero title (Title role vs Headline role). */
   isTitle?: boolean;
@@ -33,7 +40,7 @@ export interface StoryBeat {
 
 /**
  * Editorial storytelling beats across all 8 acts.
- * Designed around deliberate silent windows so major visual moments breathe without UI collision.
+ * Each beat pairs a distinct directional motion grammar with deliberate silent windows.
  */
 export const STORY_BEATS: readonly StoryBeat[] = [
   {
@@ -45,7 +52,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'Journey',
     body: 'Meridian-1 is built to look for other worlds.',
-    entranceStyle: 'exposure',
+    entranceStyle: 'title-recede',
     isChromeHeader: true,
     visibleAtLoad: true,
     maxWidthCh: 14,
@@ -60,7 +67,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'Some of this light left before we had telescopes.',
     body: 'It has been travelling toward us ever since. Meridian-1 goes the other way.',
-    entranceStyle: 'fade',
+    entranceStyle: 'horizon-rise',
     isChromeHeader: false,
     maxWidthCh: 24,
   },
@@ -100,7 +107,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: 'Full-flow staged combustion',
     headline: 'Nothing is thrown away.',
     body: 'All the propellant drives the turbines, then burns in the main chamber.',
-    entranceStyle: 'fade',
+    entranceStyle: 'ascent-lift',
     isChromeHeader: false,
     maxWidthCh: 16,
   },
@@ -114,7 +121,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'Night below. Sunlight above.',
     body: "The exhaust has climbed out of Earth's shadow. The ground is still in it.",
-    entranceStyle: 'fade',
+    entranceStyle: 'lateral-right',
     isChromeHeader: false,
     maxWidthCh: 16,
   },
@@ -128,7 +135,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'Everything we know about life, we learned there.',
     body: null,
-    entranceStyle: 'exposure',
+    entranceStyle: 'exposure-push',
     isChromeHeader: true,
     maxWidthCh: 20,
   },
@@ -141,7 +148,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'The burn took minutes. The quiet takes three days.',
     body: 'Engines cold. 378,000 km of coast to the Moon.',
-    entranceStyle: 'fade',
+    entranceStyle: 'lateral-left',
     isChromeHeader: false,
     maxWidthCh: 18,
   },
@@ -155,7 +162,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'The nearest star is 77,000 years away.',
     body: 'At 16.6 km/s, in a straight line.',
-    entranceStyle: 'fade',
+    entranceStyle: 'exposure-push',
     isChromeHeader: false,
     maxWidthCh: 22,
   },
@@ -169,7 +176,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     eyebrow: null,
     headline: 'Someone has to leave first.',
     body: null,
-    entranceStyle: 'exposure',
+    entranceStyle: 'exposure-push',
     isChromeHeader: true,
     holdAtEnd: true,
     maxWidthCh: 22,
@@ -177,10 +184,14 @@ export const STORY_BEATS: readonly StoryBeat[] = [
 ] as const;
 
 export interface BeatEnvelope {
+  /** Normalized progress through the beat in [0, 1]. */
+  local: number;
   /** 0..1 visibility opacity. */
   opacity: number;
-  /** 0..1 entrance progress (for 12px mask-rise or exposure). */
+  /** 0..1 entrance progress. */
   enterProgress: number;
+  /** 0..1 staggered body entrance progress. */
+  bodyEnterProgress: number;
   /** 0..1 exit progress (0 while entering/holding, 1 when gone). */
   exitProgress: number;
   /** Whether element should be rendered/interactive. */
@@ -188,36 +199,68 @@ export interface BeatEnvelope {
 }
 
 /**
- * Computes a reversible timeline envelope:
- * - Fade in over first 25% of [startT, endT] (skipped if visibleAtLoad)
- * - Hold at full 1.0 legibility across the middle 55%
- * - Fade out over final 20% (skipped if holdAtEnd)
+ * Computes a reversible timeline envelope with staggered multi-layer entrances:
+ * - Fade/glide in over first 28% (eyebrow leads, body follows cleanly)
+ * - Continuous living drift across middle hold
+ * - Momentum exit over final 22%
  */
 export function computeBeatEnvelope(beat: StoryBeat, t: number): BeatEnvelope {
   const span = Math.max(beat.endT - beat.startT, 1e-5);
-  const local = (t - beat.startT) / span;
+  const rawLocal = (t - beat.startT) / span;
 
-  if (local <= 0) {
+  if (rawLocal <= 0) {
     if (beat.visibleAtLoad && t <= beat.startT + 1e-4) {
-      return { opacity: 1, enterProgress: 1, exitProgress: 0, active: true };
+      return {
+        local: 0,
+        opacity: 1,
+        enterProgress: 1,
+        bodyEnterProgress: 1,
+        exitProgress: 0,
+        active: true,
+      };
     }
-    return { opacity: 0, enterProgress: 0, exitProgress: 0, active: false };
+    return {
+      local: 0,
+      opacity: 0,
+      enterProgress: 0,
+      bodyEnterProgress: 0,
+      exitProgress: 0,
+      active: false,
+    };
   }
 
-  if (local >= 1) {
+  if (rawLocal >= 1) {
     if (beat.holdAtEnd) {
-      return { opacity: 1, enterProgress: 1, exitProgress: 0, active: true };
+      return {
+        local: 1,
+        opacity: 1,
+        enterProgress: 1,
+        bodyEnterProgress: 1,
+        exitProgress: 0,
+        active: true,
+      };
     }
-    return { opacity: 0, enterProgress: 1, exitProgress: 1, active: false };
+    return {
+      local: 1,
+      opacity: 0,
+      enterProgress: 1,
+      bodyEnterProgress: 1,
+      exitProgress: 1,
+      active: false,
+    };
   }
 
-  const enterProgress = beat.visibleAtLoad ? 1 : smoothstep(0, 0.25, local);
-  const exitProgress = beat.holdAtEnd ? 0 : smoothstep(0.8, 1.0, local);
+  const local = clamp01(rawLocal);
+  const enterProgress = beat.visibleAtLoad ? 1 : smoothstep(0.0, 0.28, local);
+  const bodyEnterProgress = beat.visibleAtLoad ? 1 : smoothstep(0.07, 0.36, local);
+  const exitProgress = beat.holdAtEnd ? 0 : smoothstep(0.78, 1.0, local);
   const opacity = clamp01(enterProgress * (1 - exitProgress));
 
   return {
+    local,
     opacity,
     enterProgress,
+    bodyEnterProgress,
     exitProgress,
     active: opacity > 0.002,
   };

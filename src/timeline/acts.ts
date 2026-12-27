@@ -89,7 +89,7 @@ export const ACTS: readonly ActDefinition[] = [
 ] as const;
 
 export const SPACE_AUTOCRUISE_START = 0.58;
-export const SCROLL_BUDGET_VH = 2000;
+export const SCROLL_BUDGET_VH = 4800;
 
 /**
  * Piecewise smoothstepped auto-cruise velocity curve [t, progress/sec].
