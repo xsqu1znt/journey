@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#050608" />
+    <title>Journey — Meridian-1</title>
+    <meta
+      name="description"
+      content="Meridian-1 is built to look for other worlds. A real-time WebGPU chronicle of orbital propulsion and deep-space flight."
+    />
+  </head>
+  <body>
+    <div id="canvas-root" aria-hidden="true"></div>
+
+    <main id="story-stage" aria-live="polite">
+      <div id="beats-layer"></div>
+
+      <div id="scroll-cue" aria-hidden="true">
+        <span>Scroll</span>
+      </div>
+
+      <button id="replay-btn" type="button" class="replay-btn" hidden>
+        Fly it again
+      </button>
+    </main>
+
+    <aside id="hud-layer" aria-label="Mission telemetry and navigation">
+      <div id="telemetry-strip" class="hud-telemetry" aria-live="off">
+        <span class="tel-cell tel-clock" id="tel-clock">T-48:00:00</span>
+        <span class="tel-sep" aria-hidden="true">・</span>
+        <span class="tel-cell tel-alt" id="tel-alt">0.00 km</span>
+        <span class="tel-sep" aria-hidden="true">・</span>
+        <span class="tel-cell tel-vel" id="tel-vel">0.00 km/s</span>
+      </div>
+
+      <nav id="chapter-rail" class="hud-rail" aria-label="Mission acts"></nav>
+
+      <div id="cruise-wrap" class="hud-cruise-wrap">
+        <button id="cruise-pill" type="button" class="hud-cruise-btn" aria-pressed="false">
+          <span id="cruise-label">Pause</span>
+          <span class="hud-cruise-track" aria-hidden="true">
+            <span id="cruise-fill" class="hud-cruise-fill"></span>
+          </span>
+        </button>
+      </div>
+    </aside>
+
+    <div id="debug-hud" class="debug-hud" hidden></div>
+
+    <div id="scroll-track" aria-hidden="true"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
