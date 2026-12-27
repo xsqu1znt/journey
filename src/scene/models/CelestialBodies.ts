@@ -175,74 +175,72 @@ export class CelestialBodies {
     const narrow = ease(1.23, 0.72, aspect);
     const portrait = Math.min(1, aspect);
 
-    // --- 1. Earthrise -> continuous orbital sweep -> Apollo Earthset (p: 0.558 -> 0.825) ---
-    // Single unbroken parameter u in [0, 1] with strictly leftward momentum (never stops or reverses).
-    this.earth.visible = p < 0.825;
+    // --- 1. Bottom-Left Earthrise -> Continuous Recession -> Real 3D NASA Earthset Behind Moon (p: 0.555 -> 0.828) ---
+    // As the camera rotates into front 3/4 view, Earth emerges naturally from the BOTTOM-LEFT behind the
+    // vehicle's exhaust tail, then shrinks steadily to-scale as we fly away—setting cleanly behind the
+    // Moon's sunlit cratered limb at t ~ 0.808–0.822 (hardware Z-buffer occlusion: Earth at 980 vs Moon at 428!).
+    this.earth.visible = p > 0.555 && p < 0.828;
     if (this.earth.visible) {
-      const u = Math.min(1, Math.max(0, (p - 0.558) / (0.825 - 0.558)));
-      // Sun rotates smoothly from bright day globe into a glowing sapphire Earthset crescent
-      const sunAngle = u * 1.38;
+      const u = Math.min(1, Math.max(0, (p - 0.555) / (0.828 - 0.555)));
+      // Keep Earth brightly sunlit along its left/upper limb right through the NASA Earthset!
       this.sun
-        .set(0.49 * Math.cos(sunAngle) - 0.25 * Math.sin(sunAngle), 0.74 - 0.22 * u, 0.22 - 1.05 * u)
+        .set(-0.52 + 0.65 * (1 - u), 0.64 - 0.16 * u, 0.42 - 0.28 * u)
         .normalize()
         .applyQuaternion(camera.quaternion);
 
-      // Apparent radius stays monumental through Earthrise (u ~ 0.35), then recedes smoothly into Earthset
-      const dist = 1 + 14.5 * Math.pow(u, 3.1);
-      const radius = (1.42 / dist) * (0.68 + 0.32 * portrait);
+      // Grand during Earthrise (u ~ 0.30), shrinking realistically to a crisp to-scale ~0.115 marble at Earthset
+      const dist = 1 + 10.2 * Math.pow(u, 2.25);
+      const radius = (1.28 / dist) * (0.7 + 0.3 * portrait);
 
-      // Continuous parabolic horizon arc: rises into Earthrise (u ~ 0.32), curves steadily down-left into Earthset
-      const riseArc = Math.sin(Math.min(1, u * 1.48) * Math.PI * 0.5);
-      const setDrop = Math.pow(Math.max(0, (u - 0.28) / 0.72), 1.7);
-      const top = -1.24 + 1.31 * riseArc - 0.96 * setDrop;
-
-      // Monotonic leftward sweep: Earth glides smoothly beneath the vehicle and sets off the left limb
-      const earthX = 0.24 - 1.32 * Math.pow(u, 1.32) - 0.68 * Math.pow(u, 2.55);
+      // Emerges from bottom-left behind the tail, rises cleanly in lower-left below the chrome headline,
+      // then glides cleanly below the coast text onto the lunar Earthset point (x ~ -0.09, y ~ -0.14)
+      // so the Moon's bright sunlit limb eclipses it cleanly right during the silent window (t ~ 0.806-0.818)!
+      const riseIn = ease(0.0, 0.34, u);
+      const earthX = -0.78 + 0.30 * riseIn + 0.39 * Math.pow(u, 1.35);
+      const top = -1.25 + 1.25 * riseIn - 0.08 * Math.pow(u, 1.35);
       const lens = camera.projectionMatrix.elements;
       const center = top - radius * Math.hypot(1, (top + lens[9]) / lens[5]);
       const half = rig.place(this.earth.position, earthX, center, 980);
       this.earth.scale.setScalar(half * radius);
-      this.earth.rotation.set(0.19, 0.33 + u * 1.55, -0.29);
+      this.earth.rotation.set(0.22, 0.38 + u * 1.45, -0.26);
     }
 
-    // --- 2. Translunar Approach -> Velocity-Locked Gravity-Assist Wrap Around the Moon ---
-    // Moon moves strictly opposite the rocket's curved flight velocity -V(α(p)):
-    // enters upper-right (down-left motion), sweeps straight left at periapsis (0.822),
-    // then swings UP-LEFT behind the surveyor as lunar gravity wraps the rocket down-right (-24°)!
+    // --- 2. Translunar Approach -> Slingshot Flyby Around the Moon (Occluding Earth for NASA Earthset!) ---
     this.moon.visible = p > MOON_START && p < MOON_END;
     if (this.moon.visible) {
       const m = Math.min(1, Math.max(0, (p - MOON_START) / (MOON_END - MOON_START)));
-      const phaseAngle = m * 0.68;
+      // Crisp sunlit LEFT lunar limb so as the Moon sweeps right -> left over Earth (t ~ 0.812),
+      // bright blue-white Earth peeks right out from behind the sunlit cratered horizon!
+      const phaseAngle = m * 0.62;
       this.moonSun
         .set(
-          -0.88 * Math.cos(phaseAngle) + 0.32 * Math.sin(phaseAngle),
-          0.48 - 0.1 * m,
-          0.24 - 0.68 * Math.sin(phaseAngle),
+          -0.92 * Math.cos(phaseAngle) + 0.25 * Math.sin(phaseAngle),
+          0.34 - 0.08 * m,
+          0.32 - 0.58 * Math.sin(phaseAngle),
         )
         .normalize()
         .applyQuaternion(camera.quaternion);
 
       sampleMoonScreenPos(p, this.moonPos);
-      const moonX = this.moonPos.x - narrow * 0.12 * Math.sin(m * Math.PI);
-      const moonY = this.moonPos.y + narrow * 0.14;
-      const approachCurve = Math.sin(Math.min(1, m * 1.38) * Math.PI * 0.5);
+      const moonX = this.moonPos.x - narrow * 0.1 * Math.sin(m * Math.PI);
+      const moonY = this.moonPos.y + narrow * 0.12;
+      const approachCurve = Math.sin(Math.min(1, m * 1.35) * Math.PI * 0.5);
       const flybySwell =
-        0.09 + 0.84 * Math.pow(approachCurve, 1.32) - 0.12 * Math.pow(Math.max(0, m - 0.72) / 0.28, 1.5);
+        0.10 + 0.68 * Math.pow(approachCurve, 1.25) - 0.08 * Math.pow(Math.max(0, m - 0.74) / 0.26, 1.5);
       const moonSize = rig.place(this.moon.position, moonX, moonY, 428);
       this.moon.scale.setScalar(moonSize * flybySwell * portrait);
-      this.moon.rotation.set(-0.1, 0.62 + m * 1.35, -0.12);
+      this.moon.rotation.set(-0.08, 0.62 + m * 1.28, -0.1);
     }
 
-    // --- 3. Deep Space Exoplanet Unveiled Dead-Ahead Along the Lunar Slingshot Vector (p: 0.835 -> 1.00) ---
-    // Enters lower-right directly along the -24° downward-wrapping nose line, gliding up-left into frame!
-    const approach = Math.min(1, Math.max(0, (p - 0.835) / (1.0 - 0.835)));
-    this.planet.visible = this.star.visible = this.dust.visible = p > 0.835;
-    this.arrival.value = ease(0.835, 0.915, p);
-    const x = 0.96 - 0.92 * Math.pow(approach, 0.82);
-    const y = -0.54 + 0.20 * Math.pow(approach, 0.88);
+    // --- 3. Deep Space Exoplanet Emerging Straight Ahead as Probe Flattens Into Rear-Chase Approach ---
+    const approach = Math.min(1, Math.max(0, (p - 0.84) / (1.0 - 0.84)));
+    this.planet.visible = this.star.visible = this.dust.visible = p > 0.84;
+    this.arrival.value = ease(0.84, 0.915, p);
+    const x = 0.82 - 0.78 * Math.pow(approach, 0.82);
+    const y = -0.26 - 0.06 * approach;
     this.farSun.set(0.77, 0.37, -0.62).normalize().applyQuaternion(camera.quaternion);
     const size = rig.place(this.planet.position, x, y, 945);
-    const r = (0.006 + Math.pow(approach, 1.36) * 0.44) * Math.min(1, aspect * 0.87);
+    const r = (0.008 + Math.pow(approach, 1.32) * 0.44) * Math.min(1, aspect * 0.87);
     this.planet.scale.setScalar(size * r);
     this.planet.quaternion.copy(camera.quaternion);
     this.planet.rotateZ(0.238);

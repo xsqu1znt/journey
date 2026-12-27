@@ -2,36 +2,40 @@ import { Vector3 } from 'three/webgpu';
 import { clamp01, smoothstep as ease } from '../timeline/acts.ts';
 
 /**
- * Unified curved trajectory & orbital gravity-wrap kinematics for Meridian-1.
+ * Unified 3D curved flight kinematics for Meridian-1.
  *
- * Single source of truth for:
- * - Screen/world flight pitch angle α(p) (radians from +X horizontal: +π/2 = straight up, 0 = horizontal right, -0.44 = wrapping down-right)
- * - 3D flight axis vector in world space (always matching the rocket nose)
- * - Exact integrated 3D ascent displacement (so launch pad & twilight clouds move strictly opposite the rocket nose!)
- * - Exact integrated lunar slingshot path (so the Moon sweeps strictly opposite the rocket's curved gravity-wrap velocity!)
+ * Coordinate convention in camera-relative orbital space:
+ * - pitch α (deg): angle from horizontal (+90 = straight up, 0 = level, <0 = slight downward)
+ * - yaw (deg): angle around Y from +X right:
+ *     - yaw < 0 (e.g. -48°): nose points forward-right AND TOWARD camera (+Z) -> front 3/4 hero angle!
+ *     - yaw = 0: pure broadside right (+X)
+ *     - yaw > 0 (e.g. +56°): nose points forward-right AND INTO screen (-Z) -> flatter 3/4 rear chase toward exoplanet!
+ *     - yaw > +90° (e.g. +116°): nose banks LEFT-AND-FORWARD (-X, -Z) as probe gracefully exits left!
+ * - bank (deg): organic 3D roll around the vehicle's longitudinal axis (gentle right bank past Earth,
+ *     dynamic upward 3D bank pulling around the Moon, graceful left bank on finale exit).
  */
 
 const DEG = Math.PI / 180;
 
-// [progress p, flight pitch angle α in degrees from +X horizontal, slight depth yaw in degrees, bank roll in degrees]
+// [progress p, pitch α (deg), yaw (deg), bank roll (deg)]
 const FLIGHT_KEYS: readonly (readonly [number, number, number, number])[] = [
   [0.0, 90, 0, 0],
   [0.355, 90, 0, 0], // Vertical liftoff
-  [0.382, 82, 2, 0], // Clearing tower, initial pitchover kick
-  [0.415, 62, 6, 4], // Entering stratified cloud deck diagonally up-right
-  [0.448, 46, 11, 7], // Exiting cloud deck at dramatic gravity-turn angle
-  [0.495, 34, 16, 8], // Twilight jellyfish bloom
-  [0.545, 27, 20, 6], // Stage separation & fairing jettison
-  [0.59, 21, 22, 3], // Climbing over Earth's rising left limb
-  [0.642, 0, 22, -6], // Cresting Earth's curved top limb (tangent horizontal)
-  [0.682, -16, 20, -14], // Wrapping downward around Earth's curved gravity well
-  [0.728, 16, 20, 8], // Hyperbolic TLI departure climbing out from Earthset toward Moon
-  [0.778, 24, 22, 12], // Climbing up-right over the Moon's sunlit leading shoulder
-  [0.822, 0, 22, -4], // Lunar periapsis: skimming tangent right over the curved lunar limb
-  [0.858, -24, 20, -18], // Lunar gravity-assist slingshot: wrapping down-right around far limb
-  [0.905, -11, 18, -6], // Straightening out toward the approaching ringed exoplanet
-  [0.96, -4, 15, 0], // Deep-space cruise alignment
-  [1.0, -2, 14, 0],
+  [0.382, 82, 2, 0], // Tower clearance & initial pitchover
+  [0.415, 62, 6, 4], // Diagonal gravity turn entering cloud deck
+  [0.448, 46, 10, 6], // Exiting cloud deck
+  [0.495, 34, -8, 4], // Twilight jellyfish — beginning rotation toward front 3/4 angle
+  [0.545, 26, -34, 8], // Stage sep & fairing jettison — rotating toward head-on 3/4 angle
+  [0.59, 20, -48, 12], // Front 3/4 hero view — Earth rises from bottom-left behind the tail!
+  [0.655, 16, -46, 18], // Flying away from Earth, banking gently to the right
+  [0.72, 14, -38, 22], // Earth shrinking behind tail, Moon entering from right
+  [0.775, 14, -22, 26], // Approaching Moon's sunlit limb (Earth clearly visible below/right of text)
+  [0.815, 12, 4, 46], // Lunar periapsis & NASA Earthset — pulled by lunar gravity, banking up/into 3D turn!
+  [0.852, 8, 36, 72], // Slingshot around the Moon — crisp 3D upward bank (wings beginning to unfold!)
+  [0.89, -2, 54, 24], // Flattening out into 3/4 rear-chase angle pointing directly into screen at exoplanet
+  [0.932, -1, 58, 4], // Flat, steady approach angle flying toward the ringed exoplanet
+  [0.966, 3, 98, -40], // Banking gracefully to the left as probe curves off-screen
+  [1.0, 6, 126, -52], // Cleared cleanly off left in a smooth bank, leaving the ringed exoplanet finale
 ];
 
 function hermiteTangent(
@@ -65,31 +69,31 @@ function sampleFlightKey(p: number, col: number): number {
   );
 }
 
-/** Flight pitch angle α(p) in radians measured from +X horizontal (+π/2 = straight up, 0 = right, <0 = down-right). */
+/** Flight pitch angle α(p) in radians measured from horizontal. */
 export function flightPitchRad(p: number): number {
   return sampleFlightKey(p, 1) * DEG;
 }
 
-/** Gentle into-scene yaw angle in radians. */
+/** 3D flight yaw angle in radians (- = toward camera front-3/4, + = into screen rear-chase, >90° = left exit). */
 export function flightYawRad(p: number): number {
   return sampleFlightKey(p, 2) * DEG;
 }
 
-/** Organic orbital bank/roll angle in radians along curved gravity turns. */
+/** Organic 3D bank roll angle in radians around the flight axis. */
 export function flightBankRad(p: number): number {
   return sampleFlightKey(p, 3) * DEG;
 }
 
-/** Writes the unit 3D rocket nose vector in world space into `out`. */
+/** Writes the unit 3D rocket nose vector during world-locked atmospheric ascent into `out`. */
 export function flightAxisWorld(p: number, out: Vector3): Vector3 {
   const alpha = flightPitchRad(p);
-  const yaw = flightYawRad(p);
+  const yaw = Math.max(0, flightYawRad(p)); // Keep atmospheric gravity turn purely forward-right
   const horiz = Math.cos(alpha);
   return out.set(horiz * Math.cos(yaw), Math.sin(alpha), -horiz * Math.sin(yaw)).normalize();
 }
 
 // --- Precomputed exact integrated 3D ascent path (p in [0.355, 0.48]) ---
-// Guarantees launch pad & ascent cloud layers move strictly along -rocket.axis at every frame!
+// Guarantees launch pad & ascent cloud layers move strictly opposite the rocket nose!
 const ASCENT_START = 0.355;
 const ASCENT_END = 0.48;
 const ASCENT_STEPS = 128;
@@ -106,8 +110,7 @@ const ascentZ = new Float32Array(ASCENT_STEPS + 1);
   for (let i = 0; i < ASCENT_STEPS; i++) {
     const pMid = ASCENT_START + (i + 0.5) * dp;
     const u = (pMid - ASCENT_START) / (0.46 - ASCENT_START);
-    // Smooth accelerating ascent speed profile (matches ~640m compressed tracking climb by p=0.46)
-    const speed = 1380 * Math.max(0, u) / (0.46 - ASCENT_START);
+    const speed = (1380 * Math.max(0, u)) / (0.46 - ASCENT_START);
     flightAxisWorld(pMid, tmp);
     x += tmp.x * speed * dp;
     y += tmp.y * speed * dp;
@@ -131,65 +134,36 @@ export function sampleAscentDisplacement(p: number, out: Vector3): Vector3 {
   );
 }
 
-// --- Precomputed exact integrated lunar slingshot path (p in [0.700, 0.895]) ---
-// Moon moves strictly along -V_rocket(α(p)) around periapsis (p = 0.822),
-// creating an authentic curved gravity-assist wrap around the lunar limb!
-export const MOON_START = 0.7;
+// --- Lunar Flyby & NASA Earthset Timing Constants ---
+export const MOON_START = 0.70;
 export const MOON_PERIAPSIS = 0.822;
 export const MOON_END = 0.895;
-const MOON_STEPS = 128;
-const moonPathX = new Float32Array(MOON_STEPS + 1);
-const moonPathY = new Float32Array(MOON_STEPS + 1);
 
-{
-  // Speed profile peaks smoothly at periapsis (Keplerian vis-viva acceleration during closest pass!)
-  const moonSpeed = (p: number): number => {
-    const m = clamp01((p - MOON_START) / (MOON_END - MOON_START));
-    const periBoost = Math.exp(-Math.pow((p - MOON_PERIAPSIS) / 0.055, 2));
-    return 11.2 + 12.8 * periBoost + 6.5 * m;
-  };
-
-  const dp = (MOON_END - MOON_START) / MOON_STEPS;
-  const rawX = new Float32Array(MOON_STEPS + 1);
-  const rawY = new Float32Array(MOON_STEPS + 1);
-  let x = 0;
-  let y = 0;
-  for (let i = 0; i < MOON_STEPS; i++) {
-    const pMid = MOON_START + (i + 0.5) * dp;
-    const alpha = flightPitchRad(pMid);
-    const spd = moonSpeed(pMid);
-    // Relative to the vehicle, the Moon moves opposite the rocket's instantaneous curved velocity!
-    x -= Math.cos(alpha) * spd * dp;
-    y -= Math.sin(alpha) * spd * dp;
-    rawX[i + 1] = x;
-    rawY[i + 1] = y;
-  }
-
-  // Anchor periapsis (p = 0.822) just below the spacecraft so the surveyor skims right over the Moon's curved horizon
-  const periIdx = Math.round(((MOON_PERIAPSIS - MOON_START) / (MOON_END - MOON_START)) * MOON_STEPS);
-  const anchorX = -0.04 - rawX[periIdx];
-  const anchorY = -0.56 - rawY[periIdx];
-  for (let i = 0; i <= MOON_STEPS; i++) {
-    moonPathX[i] = rawX[i] + anchorX;
-    moonPathY[i] = rawY[i] + anchorY;
-  }
-}
-
-/** Samples exact velocity-locked lunar NDC position `(x, y)` for `p in [MOON_START, MOON_END]`. */
+/**
+ * Smooth continuous Moon path sweeping right -> center -> left across the foreground
+ * (depth = 428, cleanly occluding the distant Earth at depth = 980 for an authentic 3D Earthset!).
+ */
 export function sampleMoonScreenPos(p: number, out: { x: number; y: number }): void {
-  const f = clamp01((p - MOON_START) / (MOON_END - MOON_START)) * MOON_STEPS;
-  const i0 = Math.min(MOON_STEPS - 1, Math.floor(f));
-  const frac = f - i0;
-  out.x = moonPathX[i0] + (moonPathX[i0 + 1] - moonPathX[i0]) * frac;
-  out.y = moonPathY[i0] + (moonPathY[i0 + 1] - moonPathY[i0]) * frac;
+  const m = clamp01((p - MOON_START) / (MOON_END - MOON_START));
+  // Strictly monotonic right-to-left sweep accelerating smoothly through periapsis (m ~ 0.64):
+  // - m = 0.00 (t=0.700): x = +1.55 (entering right)
+  // - m = 0.44 (t=0.785): x = +0.58 (framed right, clearing left-aligned coast copy)
+  // - m = 0.59 (t=0.812): x = +0.22 (sunlit left limb crosses x ~ -0.18 -> exact NASA Earthset!)
+  // - m = 0.75 (t=0.842): x = -0.45 (sweeping past left as probe banks around it)
+  // - m = 1.00 (t=0.895): x = -1.78 (exited cleanly off left)
+  out.x = 1.55 - 1.52 * m - 1.81 * m * m;
+  // Gentle orbital grazing arc: dips slightly through periapsis, sweeps gently up-left on slingshot exit
+  out.y = -0.02 - 0.14 * Math.sin(m * Math.PI) + 0.16 * Math.pow(Math.max(0, (m - 0.55) / 0.45), 1.4);
 }
 
 /**
- * Subtle organic orbital curve offset for the vehicle inside the viewport so you feel
- * the spacecraft physically arcing over Earth's zenith and wrapping around the Moon's limb.
+ * Subtle organic orbital curve lift + final left-banking exit curve offset in camera-local metres.
  */
-export function vehicleCurveLift(p: number): number {
-  const earthArc = Math.sin(ease(0.57, 0.71, p) * Math.PI) * 1.4;
-  const moonArc = Math.sin(ease(0.76, 0.88, p) * Math.PI) * 1.8;
-  return earthArc + moonArc;
+export function sampleVehicleLocalOffset(p: number, out: Vector3): Vector3 {
+  // Subtle lunar gravity-pull upward arc during slingshot (0.76 -> 0.88)
+  const moonPullY = Math.sin(ease(0.76, 0.88, p) * Math.PI) * 1.8;
+  // Graceful left-and-forward banking curve completely clearing the left edge by t = 0.985
+  const bankExit = ease(0.928, 0.986, p);
+  const exitCurve = bankExit * bankExit;
+  return out.set(-40 * exitCurve, moonPullY + 3.6 * exitCurve, -22 * exitCurve);
 }

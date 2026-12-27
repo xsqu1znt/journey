@@ -4,7 +4,13 @@ import {
 } from 'three/webgpu';
 import { abs, bumpMap, cos, float, mix, output, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
-import { flightAxisWorld, flightBankRad, flightPitchRad, flightYawRad, vehicleCurveLift } from '../flightPath.ts';
+import {
+  flightAxisWorld,
+  flightBankRad,
+  flightPitchRad,
+  flightYawRad,
+  sampleVehicleLocalOffset,
+} from '../flightPath.ts';
 import { batch, beam, box, drum, group, mesh, metal, profile, sphere } from '../geometry.ts';
 
 export const VACUUM_EXIT = 32.9;
@@ -16,6 +22,7 @@ export class RocketModel {
   readonly axis = new Vector3(0, 1, 0);
   private readonly worldAxis = new Vector3(0, 1, 0);
   private readonly camAxis = new Vector3(0, 1, 0);
+  private readonly localOffset = new Vector3();
   readonly stack = group(this.root);
   readonly booster = group(this.stack);
   private readonly interstage = group(this.booster);
@@ -277,11 +284,16 @@ export class RocketModel {
       return;
     }
     this.stack.position.y = -aim;
-    // Gentle vertical orbital arc lift so the spacecraft visibly rides over Earth and the Moon
-    this.root.position.set(0, vehicleCurveLift(p), 0);
+    // Apply organic lunar slingshot lift + graceful left-banking exit curve in camera space
+    sampleVehicleLocalOffset(p, this.localOffset).applyQuaternion(cameraQuaternion);
+    this.root.position.copy(this.localOffset);
 
-    // During ascent (world-locked to pad & clouds), use exact 3D world flight axis;
-    // blend smoothly into camera-plane orbital flight axis so screen-space nose matches planet flyby velocity 1:1.
+    // During atmospheric ascent (p <= 0.48), use world-locked flight axis matching pad & clouds;
+    // blend smoothly into 3D camera-relative attitude:
+    //   - Front 3/4 hero angle away from Earth (yaw ~ -48° -> nose angled toward camera-right)
+    //   - Dynamic 3D upward bank slingshotting around the Moon (yaw -22° -> +36°, strong roll)
+    //   - Flatter 3/4 rear chase flying into the screen toward the exoplanet (yaw ~ +56°)
+    //   - Graceful left bank curving off-screen at the finale (yaw -> +122°, left roll)
     flightAxisWorld(p, this.worldAxis);
     const alpha = flightPitchRad(p);
     const yaw = flightYawRad(p);
@@ -291,11 +303,11 @@ export class RocketModel {
       .normalize()
       .applyQuaternion(cameraQuaternion);
 
-    const orbitalBlend = ease(0.50, 0.58, p);
+    const orbitalBlend = ease(0.475, 0.545, p);
     this.axis.copy(this.worldAxis).lerp(this.camAxis, orbitalBlend).normalize();
 
     this.root.quaternion.setFromUnitVectors(vertical, this.axis);
-    this.stack.rotation.y = flightBankRad(p) + 0.14 * ease(0.44, 0.63, p);
+    this.stack.rotation.y = flightBankRad(p);
     this.frost.value = ease(0.284, 0.331, p) * (1 - ease(0.356, 0.405, p));
 
     // --- Mate and release the booster ---
@@ -323,15 +335,15 @@ export class RocketModel {
       half.rotation.set(discard * s * 1.7, discard * 0.5, discard * s * 3.1);
     }
 
-    // --- Deploy folded instruments ---
+    // --- Deploy folded instruments (start opening cleanly as probe banks around the Moon) ---
     this.probe.visible = p > 0.271;
     this.probe.position.y = 45 + mating;
-    const deploy = ease(0.861, 0.928, p);
+    const deploy = ease(0.84, 0.918, p);
     for (let i = 0; i < 2; i++) {
       const s = i * 2 - 1;
       this.wings[i].rotation.set(deploy * 1.17, 0, s * (1 - deploy) * Math.PI * 0.5, 'ZXY');
-      this.hinges[i * 2].rotation.z = -s * Math.PI * (1 - ease(0.875, 0.931, p));
-      this.hinges[i * 2 + 1].rotation.z = s * Math.PI * (1 - ease(0.89, 0.944, p));
+      this.hinges[i * 2].rotation.z = -s * Math.PI * (1 - ease(0.855, 0.922, p));
+      this.hinges[i * 2 + 1].rotation.z = s * Math.PI * (1 - ease(0.872, 0.935, p));
     }
     this.dish.rotation.x = Math.PI / 2 - 0.53 * deploy;
     this.dish.position.z = 1.1 + 1.06 * deploy;

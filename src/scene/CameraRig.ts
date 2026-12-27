@@ -21,16 +21,16 @@ const keys = [
   [0.495, -0.034, -0.132, 217, 48, 2, -0.08, 0.25],
   [0.524, -0.004, -0.11, 147, 47, 28, -0.235, 0.17],
   [0.558, 0.03, -0.094, 65, 45, 43, -0.29, 0.04],
-  [ACTS[5].start, 0.054, -0.081, 47, 45, 43, -0.14, -0.04],
-  [0.648, 0.126, -0.046, 56, 46, 43, 0.08, -0.16],
-  [0.703, 0.182, -0.024, 54, 46, 43, 0.18, -0.17],
-  [ACTS[6].start, 0.211, -0.012, 51, 45, 43, 0.23, -0.18],
-  [0.792, 0.276, 0.014, 46, 45, 44, 0.24, -0.2],
-  [0.835, 0.322, 0.028, 37, 45, 48, 0.14, -0.23],
-  [ACTS[7].start, 0.348, 0.033, 32, 45, 49, 0.06, -0.28],
-  [0.905, 0.396, 0.041, 28, 46, 49, -0.06, -0.34],
-  [0.945, 0.438, 0.047, 24, 47, 49, -0.22, -0.36],
-  [1, 0.495, 0.054, 14, 49, 49, -0.35, -0.38],
+  [ACTS[5].start, 0.075, -0.072, 42, 45, 43, 0.04, -0.02],
+  [0.648, 0.148, -0.042, 48, 46, 43, 0.12, -0.08],
+  [0.703, 0.204, -0.02, 49, 46, 43, 0.16, -0.1],
+  [ACTS[6].start, 0.234, -0.008, 47, 45, 43, 0.18, -0.14],
+  [0.792, 0.292, 0.016, 44, 45, 44, 0.16, -0.18],
+  [0.835, 0.338, 0.03, 36, 45, 48, 0.08, -0.22],
+  [ACTS[7].start, 0.364, 0.034, 31, 45, 49, -0.02, -0.26],
+  [0.905, 0.408, 0.041, 27, 46, 49, -0.16, -0.3],
+  [0.945, 0.446, 0.047, 25, 47, 49, -0.22, -0.32],
+  [1, 0.495, 0.054, 22, 49, 49, -0.22, -0.34],
 ];
 
 const DEG = Math.PI / 180;
@@ -93,11 +93,9 @@ export class CameraRig {
     m[8] = -path[6] * (1 - portrait * 0.74) - this.mx * 0.016;
     m[9] = -path[7] - portrait * mobileLift * 0.34 + this.my * 0.014;
 
-    // --- Pass the near side of the deployed array on one continuous dolly ---
-    // Move the camera in metres. Keep the optical axis steady as the nearby
-    // probe moves out of frame much faster than the distant ring system.
-    const pass = ease(0.928, 1, p);
-    cam.translateX(24 * pass * pass);
+    // --- Gentle final forward push into the exoplanet vista while probe banks gracefully off-left ---
+    const pass = ease(0.935, 1, p);
+    cam.translateX(5 * pass * pass);
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
     cam.updateMatrixWorld();
   }
