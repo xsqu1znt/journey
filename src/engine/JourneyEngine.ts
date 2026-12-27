@@ -1,10 +1,11 @@
 import {
-  ACESFilmicToneMapping, DirectionalLight, Group, HemisphereLight, Mesh, Scene, Sprite,
+  ACESFilmicToneMapping, DirectionalLight, Group, HemisphereLight, Mesh, Scene, Sprite, Vector3,
   WebGPUBackend, WebGPURenderer, type BufferGeometry, type Material,
 } from 'three/webgpu';
 import { smoothstep as ease } from '../timeline/acts.ts';
 import type { EngineStatus, TimelineState } from '../timeline/types.ts';
 import { CameraRig } from '../scene/CameraRig.ts';
+import { sampleAscentDisplacement } from '../scene/flightPath.ts';
 import { LaunchPadModel } from '../scene/models/LaunchPadModel.ts';
 import { RocketModel } from '../scene/models/RocketModel.ts';
 import { CelestialBodies } from '../scene/models/CelestialBodies.ts';
@@ -30,6 +31,7 @@ class Flight {
   readonly rim = new DirectionalLight(0x9fcfff, 4.1);
   readonly fill = new HemisphereLight(0x9cb9ef, 0x4b566e, 0.13);
   readonly environment: ReturnType<typeof makeEnvironment>;
+  private readonly ascentPos = new Vector3();
 
   constructor(renderer: WebGPURenderer) {
     this.environment = makeEnvironment(renderer);
@@ -46,12 +48,12 @@ class Flight {
     this.planets.update(state, this.rig);
     const aim = this.rig.path[5];
 
-    // --- Compress ascent into the local tracking volume ---
-    const ascent = 640 * Math.pow(Math.max(0, (Math.min(p, 0.46) - 0.355) / 0.105), 2);
-    this.rocket.update(p, aim, this.rig.camera.position, this.planets.destination);
-    this.pad.update(state, aim, ascent, this.rocket.axis);
+    // --- Integrate true curved 3D ascent displacement along the rocket's gravity turn ---
+    sampleAscentDisplacement(p, this.ascentPos);
+    this.rocket.update(p, aim, this.rig.camera.quaternion);
+    this.pad.update(state, aim, this.ascentPos, this.rocket.axis);
     this.sky.update(state, this.rig.camera);
-    this.plume.update(state, aim, ascent);
+    this.plume.update(state, aim, this.ascentPos, this.rocket.axis);
     this.veil.update(state);
 
     // --- Cross from sodium work lights through blue Earthshine into backlight ---

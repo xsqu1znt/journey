@@ -10,6 +10,7 @@ import {
 import { smoothstep as ease } from '../../timeline/acts.ts';
 import type { TimelineState } from '../../timeline/types.ts';
 import type { CameraRig } from '../CameraRig.ts';
+import { MOON_END, MOON_START, sampleMoonScreenPos } from '../flightPath.ts';
 import { atmosphere } from '../effects/AtmosphereHaze.ts';
 import { group, mesh, randomSequence } from '../geometry.ts';
 import { earthMap, lunarMap } from './planetMaps.ts';
@@ -41,8 +42,7 @@ export class CelestialBodies {
   private readonly sun = new Vector3();
   private readonly moonSun = new Vector3();
   private readonly farSun = new Vector3();
-  private readonly moonAim = new Vector3();
-  private readonly forwardAim = new Vector3();
+  private readonly moonPos = { x: 0, y: 0 };
   private readonly clock = uniform(0);
   private readonly star: Sprite;
   private readonly dust: Sprite;
@@ -92,8 +92,12 @@ export class CelestialBodies {
     this.root.add(this.star);
     const dust = new SpriteNodeMaterial({ blending: AdditiveBlending, depthWrite: false });
     const seed = instancedBufferAttribute<'vec3'>(new InstancedBufferAttribute(Float32Array.from({ length: 432 }, randomSequence(4872)), 3), 'vec3');
-    dust.positionNode = vec3(seed.x.sub(0.5).mul(62), seed.y.sub(0.5).mul(35),
-      seed.z.add(this.clock.mul(0.019)).fract().mul(41).sub(46));
+    // Stream cosmic dust cleanly right-to-left along the spacecraft's forward velocity vector
+    dust.positionNode = vec3(
+      seed.x.sub(this.clock.mul(0.024)).fract().sub(0.5).mul(66),
+      seed.y.sub(0.5).mul(36),
+      seed.z.add(this.clock.mul(0.012)).fract().mul(38).sub(44),
+    );
     dust.scaleNode = vec2(seed.y.mul(0.055).add(0.021));
     dust.colorNode = vec3(0.86, 0.75, 0.51);
     dust.opacityNode = float(1).sub(smoothstep(0.04, 1, d)).mul(this.arrival).mul(0.44);
@@ -201,13 +205,13 @@ export class CelestialBodies {
       this.earth.rotation.set(0.19, 0.33 + u * 1.55, -0.29);
     }
 
-    // --- 2. Translunar Approach -> Sweeping Gravity-Assist Flyby Around the Moon (p: 0.700 -> 0.895) ---
-    // Moon approaches from the right, swells huge at periapsis (m ~ 0.68), and sweeps continuously
-    // underneath and off to the LEFT as Meridian-1 whips around its limb toward deep space.
-    this.moon.visible = p > 0.700 && p < 0.895;
+    // --- 2. Translunar Approach -> Velocity-Locked Gravity-Assist Wrap Around the Moon ---
+    // Moon moves strictly opposite the rocket's curved flight velocity -V(α(p)):
+    // enters upper-right (down-left motion), sweeps straight left at periapsis (0.822),
+    // then swings UP-LEFT behind the surveyor as lunar gravity wraps the rocket down-right (-24°)!
+    this.moon.visible = p > MOON_START && p < MOON_END;
     if (this.moon.visible) {
-      const m = Math.min(1, Math.max(0, (p - 0.700) / (0.895 - 0.700)));
-      // Rotate illumination smoothly as we swing around the lunar limb, keeping a crisp sunlit crescent at periapsis
+      const m = Math.min(1, Math.max(0, (p - MOON_START) / (MOON_END - MOON_START)));
       const phaseAngle = m * 0.68;
       this.moonSun
         .set(
@@ -218,41 +222,34 @@ export class CelestialBodies {
         .normalize()
         .applyQuaternion(camera.quaternion);
 
-      // Strictly monotonic right-to-left flyby sweep (clears left-aligned copy at t=0.79, whips past at periapsis!)
-      const moonX = 1.58 - 1.36 * m - 2.22 * m * m - narrow * 0.14 * Math.sin(m * Math.PI);
-      // Graceful grazing arc: enters upper-right, sweeps under the spacecraft at periapsis, exits lower-left
-      const moonY = 0.16 + narrow * 0.16 - 0.66 * Math.pow(m, 1.55);
-      // Perspective swell through closest approach (m ~ 0.72), never shrinking awkwardly backward!
-      const approachCurve = Math.sin(Math.min(1, m * 1.36) * Math.PI * 0.5);
-      const flybySwell = 0.08 + 0.86 * Math.pow(approachCurve, 1.35) - 0.14 * Math.pow(Math.max(0, m - 0.72) / 0.28, 1.5);
+      sampleMoonScreenPos(p, this.moonPos);
+      const moonX = this.moonPos.x - narrow * 0.12 * Math.sin(m * Math.PI);
+      const moonY = this.moonPos.y + narrow * 0.14;
+      const approachCurve = Math.sin(Math.min(1, m * 1.38) * Math.PI * 0.5);
+      const flybySwell =
+        0.09 + 0.84 * Math.pow(approachCurve, 1.32) - 0.12 * Math.pow(Math.max(0, m - 0.72) / 0.28, 1.5);
       const moonSize = rig.place(this.moon.position, moonX, moonY, 428);
       this.moon.scale.setScalar(moonSize * flybySwell * portrait);
       this.moon.rotation.set(-0.1, 0.62 + m * 1.35, -0.12);
     }
 
-    // --- 3. Deep Space Exoplanet Unveiled Continuously Ahead-Right as the Moon Clears Left (p: 0.835 -> 1.00) ---
+    // --- 3. Deep Space Exoplanet Unveiled Dead-Ahead Along the Lunar Slingshot Vector (p: 0.835 -> 1.00) ---
+    // Enters lower-right directly along the -24° downward-wrapping nose line, gliding up-left into frame!
     const approach = Math.min(1, Math.max(0, (p - 0.835) / (1.0 - 0.835)));
     this.planet.visible = this.star.visible = this.dust.visible = p > 0.835;
     this.arrival.value = ease(0.835, 0.915, p);
-    // Smooth unbroken rightward-to-center approach as the spacecraft flies forward into the system
-    const x = 0.84 - 0.80 * Math.pow(approach, 0.82);
-    const y = -0.14 - 0.22 * approach;
+    const x = 0.96 - 0.92 * Math.pow(approach, 0.82);
+    const y = -0.54 + 0.20 * Math.pow(approach, 0.88);
     this.farSun.set(0.77, 0.37, -0.62).normalize().applyQuaternion(camera.quaternion);
     const size = rig.place(this.planet.position, x, y, 945);
-    const r = (0.005 + Math.pow(approach, 1.38) * 0.445) * Math.min(1, aspect * 0.87);
+    const r = (0.006 + Math.pow(approach, 1.36) * 0.44) * Math.min(1, aspect * 0.87);
     this.planet.scale.setScalar(size * r);
     this.planet.quaternion.copy(camera.quaternion);
     this.planet.rotateZ(0.238);
     this.planet.rotateX(-0.037);
     this.ringNormal.set(0, -Math.sin(ringTilt), Math.cos(ringTilt)).applyQuaternion(this.planet.quaternion);
 
-    // Compute forward nose-bearing target:
-    // Aim slightly tangent-ahead of the Moon's upper-right limb on approach (realistic flyby aim),
-    // then transition seamlessly forward onto the approaching exoplanet so the vehicle NEVER looks backward!
-    rig.place(this.moonAim, 0.72, 0.22, 428);
-    rig.place(this.forwardAim, 0.78, -0.12, 945);
-    const farTarget = p > 0.835 ? this.planet.position : this.forwardAim;
-    this.destination.copy(this.moonAim).lerp(farTarget, ease(0.77, 0.855, p));
+    this.destination.copy(this.planet.position);
 
     this.sunX = 0.5 + 0.5 * (x + r * 0.939 / aspect);
     const starSize = rig.place(this.star.position, this.sunX * 2 - 1, y + r * 0.447, 1900);

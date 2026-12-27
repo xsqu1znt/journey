@@ -1,7 +1,7 @@
 import {
   InstancedBufferAttribute,
   AdditiveBlending, CylinderGeometry, DoubleSide, Group, MeshBasicNodeMaterial, PlaneGeometry, PointLight,
-  Sprite, SpriteNodeMaterial, type Texture, type UniformNode,
+  Sprite, SpriteNodeMaterial, Vector3, type Texture, type UniformNode,
 } from 'three/webgpu';
 import {
   cameraPosition, cos, dot, float, instancedBufferAttribute, length, mix, normalWorldGeometry, positionWorld, sin, smoothstep,
@@ -9,6 +9,7 @@ import {
 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
 import type { TimelineState } from '../../timeline/types.ts';
+import { sampleAscentDisplacement } from '../flightPath.ts';
 import { group, mesh, randomSequence } from '../geometry.ts';
 import { VACUUM_EXIT, type RocketModel } from '../models/RocketModel.ts';
 import { grain } from './noise.ts';
@@ -86,6 +87,7 @@ export class PlumeAndSmoke {
   private readonly deck = new Group();
   private readonly deckOpacity = uniform(0);
   private readonly deckHeat = uniform(0);
+  private readonly cloudAnchor = sampleAscentDisplacement(0.422, new Vector3());
   private readonly rcs: PuffField;
 
   constructor(vehicle: RocketModel, pad: Group, scene: Group, map: Texture) {
@@ -116,9 +118,9 @@ export class PlumeAndSmoke {
       const height = positionWorld.y.sub(cameraPosition.y).abs();
       const twilight = mix(vec3(0.009, 0.014, 0.038), vec3(0.094, 0.118, 0.176), ribbons.mul(wisp).mul(1.37));
       mat.colorNode = twilight.add(vec3(2.08, 0.45, 0.051).mul(transmitted));
-      mat.opacityNode = edge.smoothstep(0.316, 0.705).mul(float(1).sub(radius.smoothstep(173, 408)))
+      mat.opacityNode = edge.smoothstep(0.316, 0.705).mul(float(1).sub(radius.smoothstep(230, 520)))
         .mul(height.smoothstep(2, 29)).mul(this.deckOpacity);
-      const sheet = mesh(this.deck, new PlaneGeometry(830, 830), mat, 0, i * 10.5);
+      const sheet = mesh(this.deck, new PlaneGeometry(1200, 1200), mat, 0, i * 10.5);
       sheet.rotation.x = -Math.PI / 2;
       sheet.renderOrder = 2;
     }
@@ -165,7 +167,7 @@ export class PlumeAndSmoke {
     }
   }
 
-  update(state: TimelineState, aim: number, ascent: number) {
+  update(state: TimelineState, aim: number, ascentPos: Vector3, axis: Vector3) {
     const p = state.progress;
     this.clock.value = state.reducedMotion ? 0 : state.time;
 
@@ -179,13 +181,19 @@ export class PlumeAndSmoke {
     this.vacuum.visible = this.burn.value > 0;
     this.vacuum.scale.y = Math.max(0.001, this.burn.value);
 
-    // --- Roll steam through the trench and pass through the cloud deck ---
+    // --- Roll steam through the trench and slice diagonally through the stratified cloud deck ---
     this.vent.set(0.39 * ease(0.29, 0.306, p) * (1 - ease(0.342, 0.355, p)));
     this.deluge.set(ease(0.34, 0.356, p) * (1 - ease(0.386, 0.44, p)), ignition * (1 - ease(0.356, 0.39, p)));
     this.deckOpacity.value = 0.63 * ease(0.385, 0.407, p) * (1 - ease(0.436, 0.46, p));
     this.deck.visible = this.deckOpacity.value > 0;
-    this.deck.position.y = 252 - ascent - aim;
-    this.deckHeat.value = ignition * ease(274, 291, ascent) * (1 - ease(291, 399, ascent));
+    // Move cloud deck strictly opposite the integrated 3D ascent path so clouds rush diagonally down-left along -axis!
+    this.deck.position.set(
+      this.cloudAnchor.x - ascentPos.x - aim * axis.x,
+      this.cloudAnchor.y - ascentPos.y - aim * axis.y,
+      this.cloudAnchor.z - ascentPos.z - aim * axis.z,
+    );
+    const dy = ascentPos.y - this.cloudAnchor.y;
+    this.deckHeat.value = ignition * Math.exp(-Math.pow((dy - 12) / 52, 2));
     this.rcs.set(ease(0.51, 0.516, p) * (1 - ease(0.528, 0.548, p)));
   }
 }

@@ -217,14 +217,17 @@ export class LaunchPadModel {
 
   private readonly feed: Group;
 
-  update(state: TimelineState, aim: number, ascent: number, axis: Vector3) {
+  update(state: TimelineState, aim: number, ascentPos: Vector3, axis: Vector3) {
     const p = state.progress;
-    this.root.visible = p > 0.086 && p < 0.415;
+    this.root.visible = p > 0.086 && p < 0.42;
     if (!this.root.visible) return;
-    // --- Keep the launch site under the nozzle until the gravity turn ---
-    const drift = aim + ascent * 0.41;
-    this.root.position.set(-drift * axis.x, -MOUNT_HEIGHT - aim * axis.y - ascent, -drift * axis.z);
-    this.mist.value = ease(0.36, 0.41, p);
+    // --- Move the launch site strictly opposite the vehicle's integrated 3D gravity-turn path ---
+    this.root.position.set(
+      -ascentPos.x - aim * axis.x,
+      -MOUNT_HEIGHT - ascentPos.y - aim * axis.y,
+      -ascentPos.z - aim * axis.z,
+    );
+    this.mist.value = ease(0.36, 0.415, p);
 
     // --- Assemble the mount and feed towers ---
     this.slab.position.y = -0.83 * (1 - ease(ACTS[2].start, 0.194, p));

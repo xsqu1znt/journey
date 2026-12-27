@@ -1,9 +1,10 @@
 import {
   DoubleSide, Group, Mesh, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardNodeMaterial,
-  RingGeometry, TorusGeometry, Vector3, type Texture,
+  Quaternion, RingGeometry, TorusGeometry, Vector3, type Texture,
 } from 'three/webgpu';
 import { abs, bumpMap, cos, float, mix, output, positionLocal, sin, texture, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
+import { flightAxisWorld, flightBankRad, flightPitchRad, flightYawRad, vehicleCurveLift } from '../flightPath.ts';
 import { batch, beam, box, drum, group, mesh, metal, profile, sphere } from '../geometry.ts';
 
 export const VACUUM_EXIT = 32.9;
@@ -13,8 +14,8 @@ const vertical = new Vector3(0, 1, 0);
 export class RocketModel {
   readonly root = new Group();
   readonly axis = new Vector3(0, 1, 0);
-  private readonly sightline = new Vector3();
-  private readonly bearing = new Vector3();
+  private readonly worldAxis = new Vector3(0, 1, 0);
+  private readonly camAxis = new Vector3(0, 1, 0);
   readonly stack = group(this.root);
   readonly booster = group(this.stack);
   private readonly interstage = group(this.booster);
@@ -267,30 +268,34 @@ export class RocketModel {
     batch(this.dish);
   }
 
-  update(p: number, aim: number, camera: Vector3, destination: Vector3) {
-    // --- Stack and pitch the vehicle ---
+  update(p: number, aim: number, cameraQuaternion: Quaternion) {
+    // --- Stack and curve the vehicle smoothly along the unified gravity flight path ---
     this.root.visible = p > 0.23;
     if (!this.root.visible) {
-      // The pad still reads this axis when scrubbing back before assembly.
       this.axis.copy(vertical);
+      this.root.position.set(0, 0, 0);
       return;
     }
     this.stack.position.y = -aim;
-    // The stack's local +Y is the nose. Turn toward +X, then away from
-    // the tracking camera. The view-plane component stays on the target
-    // bearing, irrespective of the camera dolly or off-axis lens.
-    const pitch = 1.01 * ease(0.377, 0.5, p) + 0.455 * ease(0.485, 0.654, p);
-    const yaw = 0.58 * ease(0.408, 0.65, p);
-    this.axis.set(Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), -Math.sin(pitch) * Math.sin(yaw));
-    if (p > 0.686) {
-      const forward = this.sightline.copy(camera).normalize().negate();
-      const bearing = this.bearing.copy(destination);
-      bearing.addScaledVector(forward, -bearing.dot(forward)).normalize();
-      bearing.addScaledVector(forward, 0.49 + 0.17 * ease(0.805, 0.915, p)).normalize();
-      this.axis.lerp(bearing, ease(0.686, 0.73, p)).normalize();
-    }
+    // Gentle vertical orbital arc lift so the spacecraft visibly rides over Earth and the Moon
+    this.root.position.set(0, vehicleCurveLift(p), 0);
+
+    // During ascent (world-locked to pad & clouds), use exact 3D world flight axis;
+    // blend smoothly into camera-plane orbital flight axis so screen-space nose matches planet flyby velocity 1:1.
+    flightAxisWorld(p, this.worldAxis);
+    const alpha = flightPitchRad(p);
+    const yaw = flightYawRad(p);
+    const horiz = Math.cos(alpha);
+    this.camAxis
+      .set(horiz * Math.cos(yaw), Math.sin(alpha), -horiz * Math.sin(yaw))
+      .normalize()
+      .applyQuaternion(cameraQuaternion);
+
+    const orbitalBlend = ease(0.50, 0.58, p);
+    this.axis.copy(this.worldAxis).lerp(this.camAxis, orbitalBlend).normalize();
+
     this.root.quaternion.setFromUnitVectors(vertical, this.axis);
-    this.stack.rotation.y = 0.22 * ease(0.443, 0.63, p) - 0.29 * ease(0.79, 0.923, p);
+    this.stack.rotation.y = flightBankRad(p) + 0.14 * ease(0.44, 0.63, p);
     this.frost.value = ease(0.284, 0.331, p) * (1 - ease(0.356, 0.405, p));
 
     // --- Mate and release the booster ---
