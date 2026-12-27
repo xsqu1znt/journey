@@ -93,29 +93,20 @@ export const SCROLL_BUDGET_VH = 4800;
 
 /**
  * Piecewise smoothstepped auto-cruise velocity curve [t, progress/sec].
- * Integrates to ~100s from t = 0.58 to t = 1.00:
- * - Already moving at handoff (0.0060/s) so cruise never stalls at 0.58
- * - Slows thoughtfully during Earthrise (0.0028/s) and Moon silhouette (0.0028/s)
- * - Accelerates slightly during open transit (0.0085/s)
- * - Maintains a non-zero floor (0.0030/s) all the way to t = 1.000 so the finale always arrives cleanly
+ * Keeps smooth, unbroken forward orbital momentum (~96s from t = 0.58 to t = 1.00)
+ * with gentle musical modulation (±20% rather than abrupt slow-downs or sudden brakes).
  */
 const CRUISE_KEYS: readonly (readonly [number, number])[] = [
-  [0.58, 0.006],
-  [0.605, 0.004],
-  [0.63, 0.0028], // Slow: Earth fills frame
-  [0.675, 0.0034],
-  [0.705, 0.0065],
-  [0.74, 0.0085], // Fast: transit
-  [0.765, 0.0045], // Reading
-  [0.8, 0.0045],
-  [0.83, 0.0028], // Slow: Moon silhouette
-  [0.855, 0.0032],
-  [0.88, 0.0065], // Glide out
-  [0.9, 0.004], // Reading
-  [0.925, 0.004],
-  [0.945, 0.0055],
-  [0.968, 0.004], // Finale
-  [1.0, 0.003],
+  [0.58, 0.005],
+  [0.63, 0.0038], // Gentle breath over Earthrise
+  [0.69, 0.0046], // Continuous Earthset sweep
+  [0.74, 0.0054], // Translunar coast
+  [0.79, 0.0042], // Closing on the Moon
+  [0.835, 0.0048], // Lunar gravity-assist slingshot momentum!
+  [0.885, 0.0046], // Unveiling deep space
+  [0.93, 0.0042], // Approaching exoplanet
+  [0.97, 0.0038], // Finale reveal
+  [1.0, 0.0032],
 ];
 
 export interface SilentWindow {
