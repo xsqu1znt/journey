@@ -1,4 +1,4 @@
-import { RepeatWrapping, SRGBColorSpace, Texture, type WebGPURenderer } from 'three/webgpu';
+import { RedFormat, RepeatWrapping, SRGBColorSpace, Texture, type WebGPURenderer } from 'three/webgpu';
 
 function atlas(color = false, tile = false) {
   const map = new Texture();
@@ -16,14 +16,21 @@ export class PlanetMaps {
   readonly clouds = atlas();
   readonly lroc = atlas(true);
   readonly lola = atlas();
+  /** Baked sunlight for the strip of Moon the flyby passes over. */
+  readonly strip = atlas();
   readonly weather = atlas(false, true);
   readonly regolith = atlas(false, true);
   private readonly controller = new AbortController();
 
+  constructor() {
+    // One channel takes a quarter of the memory.
+    this.strip.format = RedFormat;
+  }
+
   load(renderer: WebGPURenderer) {
     const gl = renderer.getContext();
     // WebGPU guarantees 8192. Check WebGL2 separately on older hardware.
-    const small = (gl instanceof WebGL2RenderingContext && gl.getParameter(gl.MAX_TEXTURE_SIZE) < 5400)
+    const small = (gl instanceof WebGL2RenderingContext && gl.getParameter(gl.MAX_TEXTURE_SIZE) < 8192)
       || ('deviceMemory' in navigator && Number(navigator.deviceMemory) <= 4)
       || matchMedia('(pointer: coarse)').matches;
     const base = import.meta.env.BASE_URL + 'planets/' + (small ? 'small/' : '');
@@ -46,8 +53,8 @@ export class PlanetMaps {
   }
 
   private entries() {
-    const { day, terrain, clouds, lroc, lola, weather, regolith } = this;
-    return Object.entries({ day, terrain, clouds, lroc, lola, weather, regolith });
+    const { day, terrain, clouds, lroc, lola, strip, weather, regolith } = this;
+    return Object.entries({ day, terrain, clouds, lroc, lola, strip, weather, regolith });
   }
 
   dispose() {

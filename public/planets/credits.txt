@@ -17,5 +17,9 @@ LROC WAC colour (NASA/GSFC/Arizona State University) and LOLA elevation (NASA/GS
 https://svs.gsfc.nasa.gov/4720/
 lroc_color_poles_8k.tif and ldem_16_uint.tif
 
+SLDEM2015, LOLA and SELENE Kaguya teams (NASA/GSFC/MIT/JAXA)
+https://imbrium.mit.edu/DATA/SLDEM2015/
+Sunlight and shadows in strip.webp, baked by scripts/bake-moon-strip.py
+
 Maps have been resampled and encoded as WebP. Fine weather and regolith
 are procedural approximations. The exoplanet is an artistic rendering.

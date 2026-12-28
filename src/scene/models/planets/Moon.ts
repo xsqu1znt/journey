@@ -1,5 +1,5 @@
 import { MeshBasicNodeMaterial, SphereGeometry, type Group, type Texture, type Vector3 } from 'three/webgpu';
-import { dot, positionLocal, texture, textureSize, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { dot, mix, positionLocal, texture, textureSize, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { mesh } from '../../geometry.ts';
 import type { PlanetMaps } from '../planetMaps.ts';
 import { angularOffset, east, eye, north, proximity, radial, slope } from './surface.ts';
@@ -15,6 +15,13 @@ export function buildMoon(parent: Group, light: Vector3, maps: PlanetMaps, noise
   const sun = uniform(light);
   const height = texture(maps.lola).r;
   moon.positionNode = positionLocal.mul(height.mul(range).add(1 - datum));
+
+  // --- Locate the high-resolution strip, whose centre follows the ground track ---
+  // Bounds match scripts/bake-moon-strip.py.
+  const latitude = uv().y.sub(0.5).mul(180), longitude = uv().x.sub(0.5).mul(360);
+  const local = vec2(longitude.add(57).add(latitude.mul(0.17)).div(44).add(0.5), latitude.add(60).div(98));
+  const edge = local.sub(0.5).abs().smoothstep(0.42, 0.495).oneMinus();
+  const inStrip = edge.x.mul(edge.y);
 
   // --- Resolve sub-texel micro-relief without visible tiling, shimmer or repeated stamps ---
   const u = uv();
@@ -67,10 +74,15 @@ export function buildMoon(parent: Group, light: Vector3, maps: PlanetMaps, noise
   // --- Lommel-Seeliger single scattering, crater-wall bounce on dayside, and faint earthshine ---
   const incidence = dot(normal, sun).max(0);
   const emergence = dot(normal, eye).max(0);
-  const response = incidence.div(incidence.add(emergence).add(0.035));
+  // The strip already holds real craters and cast shadows. Add only the finest grain on top.
+  const baked = texture(maps.strip, local).r;
+  const grain = east.mul(g1).add(north.mul(g2)).mul(proximity).mul(0.34).sub(facet.mul(0.2));
+  const fine = baked.mul(baked).mul(0.8);
+  const sunlight = mix(incidence.mul(visibility), fine.add(dot(grain, sun).mul(fine.smoothstep(0, 0.08))).max(0), inStrip);
+  const response = sunlight.div(sunlight.add(emergence).add(0.035));
   const rock = texture(maps.lroc).rgb.mul(grit.mul(0.28).add(1));
   const craterBounce = vec3(0.014, 0.0135, 0.013).mul(day.smoothstep(0.0, 0.28));
   const ambient = vec3(0.0018, 0.0025, 0.004).add(craterBounce);
-  moon.fragmentNode = vec4(rock.mul(response.mul(visibility).mul(1.76).add(ambient)).max(0), 1);
+  moon.fragmentNode = vec4(rock.mul(response.mul(1.76).add(ambient)).max(0), 1);
   mesh(parent, new SphereGeometry(1, 640, 320), moon);
 }
