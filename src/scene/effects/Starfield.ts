@@ -5,10 +5,10 @@ import {
 } from 'three/webgpu';
 import {
   abs, dot, cameraPosition, exp, float, instancedBufferAttribute, length, mix, modelWorldMatrix,
-  normalize, positionWorld, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
+  normalize, positionLocal, positionWorld, sin, smoothstep, texture, uniform, uv, varying, vec2, vec3, vec4,
 } from 'three/tsl';
 import { EARTH, EARTH_RADIUS } from '../flightPath.ts';
-import { ACTS, smoothstep as ease } from '../../timeline/acts.ts';
+import { ACTS, LIFTOFF, smoothstep as ease } from '../../timeline/acts.ts';
 import type { TimelineState } from '../../timeline/types.ts';
 import { mesh, randomSequence } from '../geometry.ts';
 
@@ -26,21 +26,23 @@ export class Starfield {
   private readonly depression = uniform(0);
   private readonly dusk = uniform(0);
   private readonly exposure = uniform(1);
-  private readonly stars: Sprite;
-  private readonly phase = uniform(0);
 
   constructor(map: Texture) {
     // --- Paint the horizon and the dust lanes of the galactic plane ---
     const sky = new MeshBasicNodeMaterial({ side: BackSide, depthWrite: false });
     sky.lights = false;
     const ray = normalize(positionWorld.sub(cameraPosition));
-    const band = ray.x.mul(0.39).add(ray.y.mul(0.91)).add(ray.z.mul(0.14)).add(this.phase);
-    const coords = vec2(ray.x.sub(ray.z.mul(0.6)), band.mul(1.8));
+    const skyRay = normalize(positionLocal);
+    const band = dot(skyRay, vec3(0.39, 0.91, 0.14));
+    const coords = vec2(skyRay.x.sub(skyRay.z.mul(0.6)), band.mul(1.8));
     const dust = texture(map, coords.mul(0.75)).r;
     const detail = texture(map, coords.mul(3.8)).r;
-    const lane = abs(band.add(dust.sub(0.5).mul(0.22)));
-    const milkyWay = exp(lane.mul(-6)).mul(dust.mul(detail).pow(1.65)).mul(0.19)
-      .mul(smoothstep(0.006, 0.075, lane).mul(0.63).add(0.37));
+    const lanes = (offset: number) => {
+      const lane = abs(band.add(offset).add(dust.sub(0.5).mul(0.22)));
+      return exp(lane.mul(-6)).mul(smoothstep(0.006, 0.075, lane).mul(0.63).add(0.37));
+    };
+    // Both lanes are fixed to the stars. The second fades in as the air thins, behind the space shots.
+    const milkyWay = mix(lanes(0.82), lanes(0), this.air).mul(dust.mul(detail).pow(1.65)).mul(0.19);
     const ridge = texture(map, vec2(ray.x, ray.z).mul(1.8)).r.mul(0.058).sub(0.026);
     // The horizon is the cone of sight lines tangent to the solid Earth.
     const altitudeRay = dot(ray, this.zenith).add(this.depression);
@@ -49,10 +51,15 @@ export class Starfield {
     const blue = vec3(0.0019, 0.005, 0.014).add(vec3(0.012, 0.029, 0.064).mul(horizon));
     const sunset = vec3(0.31, 0.088, 0.033).mul(exp(abs(altitudeRay).mul(-18)))
       .add(vec3(0.019, 0.054, 0.142).mul(horizon));
-    const night = vec3(0.001, 0.0025, 0.006).add(vec3(0.52, 0.69, 1).mul(milkyWay));
+    const visibleDust = milkyWay.mul(mix(float(1), above, this.air));
+    const night = vec3(0.001, 0.0025, 0.006).add(vec3(0.52, 0.69, 1).mul(visibleDust));
     sky.fragmentNode = vec4(night.add(mix(vec3(0.005, 0.011, 0.024), blue, above).mul(this.air))
       .add(sunset.mul(this.dusk)).max(0), 1);
-    mesh(this.root, new SphereGeometry(4600, 48, 32), sky).renderOrder = -20;
+    // Preserve the opening composition while the whole sky rotates around the camera.
+    this.root.rotation.set(-0.14, 0, -0.41);
+    const dome = mesh(this.root, new SphereGeometry(4600, 48, 32), sky);
+    dome.quaternion.copy(this.root.quaternion).invert();
+    dome.renderOrder = -20;
 
     // --- Sample isotropic stars plus a denser tilted disk ---
     const count = 14600, random = randomSequence(7181);
@@ -87,11 +94,11 @@ export class Starfield {
     material.sizeNode = vec2(data.w.sqrt().mul(2.2).add(1.55));
     material.colorNode = star.rgb.mul(star.a).mul(pulse).mul(this.exposure);
     material.opacityNode = core.mul(extinction);
-    this.stars = new Sprite(material);
-    this.stars.count = count;
-    this.stars.frustumCulled = false;
-    this.stars.renderOrder = -10;
-    this.root.add(this.stars);
+    const stars = new Sprite(material);
+    stars.count = count;
+    stars.frustumCulled = false;
+    stars.renderOrder = -10;
+    this.root.add(stars);
   }
 
   update(state: TimelineState, camera: PerspectiveCamera, ship: Vector3) {
@@ -100,11 +107,10 @@ export class Starfield {
     this.clock.value = state.reducedMotion ? 0 : state.time;
     const up = this.zenith.value.addVectors(ship, camera.position).sub(EARTH);
     const sine = EARTH_RADIUS / up.length();
-    this.depression.value = Math.sqrt(Math.max(0, 1 - sine * sine)) * ease(0.355, 0.445, p);
+    this.depression.value = Math.sqrt(Math.max(0, 1 - sine * sine)) * ease(LIFTOFF, 0.445, p);
     up.normalize();
     this.root.position.copy(camera.position);
-    this.stars.rotation.set(-0.14 - set * 0.042, -set * 0.036, -0.41 - set * 0.068);
-    this.phase.value = set * 0.82;
+    this.root.rotation.set(-0.14 - set * 0.042, -set * 0.036, -0.41 - set * 0.068);
     this.air.value = 1 - ease(0.39, 0.48, p);
     this.dusk.value = ease(0.31, 0.465, p) * (1 - ease(0.47, 0.57, p));
     this.exposure.value = 1.17 - 0.9 * ease(0.118, 0.24, p) + 0.45 * ease(0.53, 0.65, p);

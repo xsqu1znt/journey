@@ -4,7 +4,7 @@ import {
   getHudSilentState,
   lerp,
   rangeProgress,
-  SPACE_AUTOCRUISE_START,
+  LIFTOFF,
 } from '../timeline/acts.ts';
 import type { EngineStatus, TimelineState } from '../timeline/types.ts';
 import { computeBeatEnvelope, STORY_BEATS, type StoryBeat } from './beats.ts';
@@ -28,7 +28,7 @@ export interface StoryOverlayCallbacks {
 /**
  * Zero-allocation-per-frame DOM storytelling & whisper-quiet HUD controller.
  * Drives beat envelopes, chrome sun-glint tracking, silent-window HUD fading,
- * chapter rail navigation, space auto-cruise pill, and optional ?debug telemetry.
+ * chapter rail navigation, flight auto-cruise pill, and optional ?debug telemetry.
  */
 export class StoryOverlay {
   private readonly callbacks: StoryOverlayCallbacks;
@@ -387,14 +387,14 @@ export class StoryOverlay {
       this.lastActiveActIdx = state.act.index;
     }
 
-    // Bottom-right space auto-cruise pill (appears at t >= 0.58)
-    const inSpace = t >= SPACE_AUTOCRUISE_START && t < 0.999;
-    const showCruise = inSpace && !suppressHud;
+    // Bottom-right flight auto-cruise pill
+    const inFlight = t >= LIFTOFF && t < 0.999;
+    const showCruise = inFlight && (!suppressHud || state.act.id === 'ignition' || options.cruisePaused);
     this.cruiseWrapEl.classList.toggle('is-visible', showCruise);
 
-    if (inSpace) {
-      const spaceProgress = rangeProgress(t, SPACE_AUTOCRUISE_START, 1.0);
-      this.cruiseFillEl.style.transform = `scaleX(${spaceProgress.toFixed(4)})`;
+    if (inFlight) {
+      const flightProgress = rangeProgress(t, LIFTOFF, 1.0);
+      this.cruiseFillEl.style.transform = `scaleX(${flightProgress.toFixed(4)})`;
 
       if (this.lastCruisePaused !== options.cruisePaused) {
         this.lastCruisePaused = options.cruisePaused;

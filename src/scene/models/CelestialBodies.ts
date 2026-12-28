@@ -36,7 +36,7 @@ const moonBaseQuat = new Quaternion().setFromRotationMatrix(
 const planetOutQuat = new Quaternion()
   .setFromAxisAngle(new Vector3(0, 0, 1), flightPitchRad(1))
   .multiply(new Quaternion().setFromEuler(new Euler(0, -Math.PI / 2, 0, 'YXZ')))
-  .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.255))
+  .multiply(new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), 0.175))
   .multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), -0.185));
 
 export class CelestialBodies {
@@ -54,6 +54,7 @@ export class CelestialBodies {
   private readonly clock = uniform(0);
   readonly star: Sprite;
   private readonly dust: Sprite;
+  private readonly glare = uniform(0);
   private readonly arrival = uniform(0);
   private readonly viewPos = new Vector3();
   private readonly spinQuat = new Quaternion();
@@ -75,7 +76,7 @@ export class CelestialBodies {
     const corona = d.mul(-7.5).exp().mul(0.59).add(d.mul(-29).exp().mul(3.65));
     const disc = float(1).sub(smoothstep(0.017, 0.03, d));
     glow.colorNode = vec3(1, 0.71, 0.43).mul(corona).add(vec3(16, 14, 11).mul(disc));
-    glow.opacityNode = this.arrival.mul(float(1).sub(smoothstep(0.48, 0.96, d)));
+    glow.opacityNode = this.glare.mul(float(1).sub(smoothstep(0.48, 0.96, d)));
     this.star = new Sprite(glow);
     this.root.add(this.star);
     const dust = new SpriteNodeMaterial({ transparent: true, blending: AdditiveBlending, depthWrite: false });
@@ -140,9 +141,21 @@ export class CelestialBodies {
     place(this.earth, EARTH, EARTH_RADIUS, 2050 + 980 * approach);
     place(this.moon, moonPosition(p, this.moon.position), MOON_RADIUS, 3100 - 1810 * approach);
     place(this.planet, PLANET, PLANET_RADIUS, 3160);
-    place(this.star, STAR, PLANET_RADIUS * 4.5, 3710);
+    // Keep the whole inclined ring in front of the sprite for transparent blending.
+    const starDepth = 4400;
+    place(this.star, STAR, PLANET_RADIUS * 8, starDepth);
     // A subpixel photosphere still scatters light across the lens.
-    this.star.scale.setScalar(Math.hypot(this.star.scale.x, 1240));
+    const angularSize = this.star.scale.x / starDepth;
+    this.star.scale.setScalar(starDepth * Math.hypot(angularSize, 0.24));
+
+    // --- Fade scattered light as the photosphere slips behind the limb ---
+    const ray = this.viewPos.subVectors(STAR, this.eye).normalize();
+    const clearance = this.eye.sub(PLANET).cross(ray).length() / PLANET_RADIUS - 1;
+    const flicker = 1 + 0.042 * Math.sin(this.clock.value * 1.4) + 0.023 * Math.sin(this.clock.value * 2.3);
+    const transmission = 0.18 + 0.82 * ease(-0.14, 0.09, clearance);
+    this.arrival.value = ease(0.844, 0.860, p);
+    this.glare.value = this.arrival.value * (0.68 + angularSize) * transmission * flicker;
+    this.planet.rotationTurns.value = 0.12 * ease(0.94, 1, p);
 
     // --- Keep solar lighting and planetary axes fixed in inertial space ---
     this.sun.copy(SUN);
@@ -155,7 +168,6 @@ export class CelestialBodies {
     const arrived = p > 0.844;
     this.planet.visible = this.star.visible = this.dust.visible = arrived;
     this.destination.copy(this.planet.position);
-    this.arrival.value = ease(0.844, 0.860, p);
     this.sunX = 0.5 + 0.5 * this.eye.copy(this.star.position).project(camera).x;
     this.dust.position.copy(camera.position);
     this.dust.quaternion.copy(camera.quaternion);

@@ -1,12 +1,12 @@
 import {
   ACESFilmicToneMapping, Color, DirectionalLight, GPUTimer, Group, HemisphereLight, Mesh, MeshStandardNodeMaterial,
-  PCFShadowMap, Scene, Sprite, Vector3, Vector4, WebGPUBackend, WebGPURenderer, type BufferGeometry, type Material,
+  PCFShadowMap, Quaternion, Scene, Sprite, Vector3, Vector4, WebGPUBackend, WebGPURenderer, type BufferGeometry, type Material,
 } from 'three/webgpu';
 import { smoothstep as ease } from '../timeline/acts.ts';
 import type { EngineStatus, TimelineState } from '../timeline/types.ts';
 import { CameraRig } from '../scene/CameraRig.ts';
 import {
-  EARTH, FAR_SUN, flightPitchRad, moonPosition, sampleAscentDisplacement, SUN,
+  EARTH, FAR_SUN, STAR, flightPitchRad, moonPosition, sampleAscentDisplacement, SUN,
 } from '../scene/flightPath.ts';
 import { LaunchPadModel } from '../scene/models/LaunchPadModel.ts';
 import { RocketModel } from '../scene/models/RocketModel.ts';
@@ -38,6 +38,9 @@ class Flight {
   private readonly ascentPos = new Vector3();
   private readonly earthDir = new Vector3(0, -1, 0);
   private readonly moonDir = new Vector3(0, -1, 0);
+  private readonly starDir = new Vector3();
+  private readonly reflection = new Quaternion();
+  private readonly skyRotation = new Quaternion();
   private readonly sunDir = new Vector3().copy(SUN);
   private readonly sourceView = new Vector3();
   private readonly farRim = new Vector3(-0.585, 0.29, 0.315)
@@ -89,8 +92,9 @@ class Flight {
     const earthBounce = ease(0.50, 0.60, p) * (1 - lunar);
     const moonBounce = lunar * (1 - beyond);
 
-    // --- Keep solar direction locked to inertial SUN, crossing to FAR_SUN after Moon look-back ---
-    this.sunDir.copy(SUN).lerp(FAR_SUN, beyond).normalize();
+    // --- Aim the probe key from the ship toward the same star that lights the planet ---
+    this.starDir.subVectors(STAR, this.ascentPos).normalize();
+    this.sunDir.copy(SUN).lerp(this.starDir, beyond).normalize();
 
     // --- Track the vehicle with a tight shadow frustum as stages separate and wings deploy ---
     const shadow = this.sun.shadow;
@@ -136,6 +140,11 @@ class Flight {
     if (this.moonDir.y > 0 && this.moonDir.x > 0) moonAngle -= Math.PI * 2;
     const bodyAngle = earthAngle * (1 - lunar) + moonAngle * lunar;
     this.scene.environmentRotation.set(0, 0, bodyAngle * (1 - beyond) - Math.PI * beyond);
+    if (beyond > 0) {
+      this.reflection.setFromUnitVectors(FAR_SUN, this.starDir).slerp(this.skyRotation.identity(), 1 - beyond);
+      this.skyRotation.setFromEuler(this.scene.environmentRotation);
+      this.scene.environmentRotation.setFromQuaternion(this.skyRotation.premultiply(this.reflection));
+    }
     const envBase = 0.36 + 0.48 * dawn + 0.39 * orbit - 0.62 * lunar - 0.16 * beyond;
     this.scene.environmentIntensity = envBase * (1 - 0.34 * earthBounce) + 0.34 * beyond;
 
@@ -149,7 +158,7 @@ class Flight {
     if (useStar) {
       this.planets.star.getWorldPosition(this.source);
     } else {
-      // Place SUN past every compressed body limit (max 3710) so foreground planets occlude it.
+      // Place SUN past every compressed body limit (max 4400) so foreground planets occlude it.
       this.source.copy(this.sunDir).multiplyScalar(4500).add(view.position);
     }
     this.sourceView.copy(this.source).applyMatrix4(view.matrixWorldInverse);

@@ -97,7 +97,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 18,
   },
-  // 0.320 – 0.405 SILENCE: countdown hold, ignition, liftoff
+  // 0.320 – 0.405 SILENCE: countdown hold, ignition, liftoff & auto-cruise handoff
   {
     id: 'engine',
     startT: 0.405,
@@ -125,7 +125,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 16,
   },
-  // 0.565 – 0.630 SILENCE: Earthrise & auto-cruise handoff
+  // 0.565 – 0.630 SILENCE: Earthrise
   {
     id: 'earth',
     startT: 0.632,

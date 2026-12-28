@@ -1,5 +1,5 @@
 import { Vector3 } from 'three/webgpu';
-import { smoothstep as ease } from '../timeline/acts.ts';
+import { LIFTOFF as launch, smoothstep as ease } from '../timeline/acts.ts';
 
 // Launch vertical is +Y, ascent pitches into +X, and the lunar gravity assist
 // bends downward in the XY plane around a Moon moving at one constant inertial
@@ -9,8 +9,6 @@ export const MOON_RADIUS = 18000;
 export const PLANET_RADIUS = 90000;
 export const SUN = new Vector3(0.24, 0.14, -0.96).normalize();
 export const EARTH = new Vector3(0, -EARTH_RADIUS * 1.041, 0);
-
-const launch = 0.355;
 
 // --- Real Newtonian hyperbolic flyby parameters (in Rm and physical clock tau) ---
 const periapsisRadiusRm = 1.11;
@@ -134,7 +132,14 @@ for (let i = 1; i <= steps; i++) {
   positions.push(positions[i - 1].clone().add(delta));
 }
 
+// Bring the lunar limb into the departure shot without swinging the camera
+// around the ship. Sample both bodies and the flight tangent at the same time.
+function flybyProgress(p: number) {
+  return p + 0.023 * ease(0.695, 0.743, p) * (1 - ease(0.743, 0.791, p));
+}
+
 export function flightAxisWorld(p: number, out: Vector3) {
+  p = flybyProgress(p);
   if (p <= 0.735) {
     const pitch = ascentPitchRad(p);
     return out.set(Math.cos(pitch), Math.sin(pitch), 0);
@@ -144,7 +149,6 @@ export function flightAxisWorld(p: number, out: Vector3) {
 
 const tmpAxis = new Vector3();
 export function flightPitchRad(p: number) {
-  if (p <= 0.735) return ascentPitchRad(p);
   const axis = flightAxisWorld(p, tmpAxis);
   return Math.atan2(axis.y, axis.x);
 }
@@ -162,7 +166,7 @@ export function flightBankRad(p: number) {
 // Integrate the linear interpolation of the endpoint velocities inside each
 // interval. Both position and velocity agree at every boundary, in either direction.
 export function sampleAscentDisplacement(p: number, out: Vector3) {
-  const index = p * steps;
+  const index = flybyProgress(p) * steps;
   const i = Math.min(steps - 1, Math.floor(index));
   const f = index - i;
   return out.copy(positions[i])
@@ -175,10 +179,14 @@ const moonAtPeri = sampleAscentDisplacement(periapsisP, new Vector3())
   .addScaledVector(periHat, -periapsisRadiusRm * MOON_RADIUS);
 
 export function moonPosition(p: number, out: Vector3) {
-  const elapsed = sampleClock(p) - clockAtPeri;
+  const elapsed = sampleClock(flybyProgress(p)) - clockAtPeri;
   return out.copy(moonAtPeri).addScaledVector(lunarVelocity, elapsed * MOON_RADIUS);
 }
 
-export const PLANET = positions[steps].clone().addScaledVector(outbound, 7 * PLANET_RADIUS);
-export const FAR_SUN = outbound.clone().multiplyScalar(0.38).add(outboundSide).normalize();
-export const STAR = PLANET.clone().addScaledVector(FAR_SUN, 1.48 * PLANET_RADIUS);
+// The outbound track passes below and to the left of the ring plane.
+const outboundUp = new Vector3().crossVectors(outboundSide, outbound);
+export const PLANET = positions[steps].clone().addScaledVector(outbound, 7 * PLANET_RADIUS)
+  .addScaledVector(outboundSide, 2.1 * PLANET_RADIUS).addScaledVector(outboundUp, 2.0 * PLANET_RADIUS);
+export const STAR = PLANET.clone().addScaledVector(outbound, 6.5 * PLANET_RADIUS)
+  .addScaledVector(outboundSide, 3.77 * PLANET_RADIUS).addScaledVector(outboundUp, 1.18 * PLANET_RADIUS);
+export const FAR_SUN = STAR.clone().sub(PLANET).normalize();

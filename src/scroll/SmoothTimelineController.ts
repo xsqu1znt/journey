@@ -6,7 +6,7 @@ import {
   SCROLL_BUDGET_VH,
   progressAtScroll,
   scrollAtProgress,
-  SPACE_AUTOCRUISE_START,
+  LIFTOFF,
 } from '../timeline/acts.ts';
 import type { TimelineState } from '../timeline/types.ts';
 
@@ -20,7 +20,7 @@ export interface ScrollControllerOptions {
 }
 
 /**
- * Frame-rate-independent smooth scroll, timeline scrubber, and space-flight auto-cruise engine.
+ * Frame-rate-independent smooth scroll, timeline scrubber, and flight auto-cruise engine.
  */
 export class SmoothTimelineController {
   private readonly spacerEl: HTMLElement;
@@ -36,7 +36,8 @@ export class SmoothTimelineController {
 
   private userPausedCruise = false;
   private pausedByReverseScrub = false;
-  private cruiseEase = 0;
+  /** Forward autoplay speed in progress per second, 0 while the user drives. */
+  private cruiseVelocity = 0;
   private hasInteracted = false;
 
   // HUD interaction wake timer (2.5s after pointer/touch/focus)
@@ -95,12 +96,12 @@ export class SmoothTimelineController {
       this.springVelocity = 0;
       this.velocity = 0;
     }
-    if (clamped < SPACE_AUTOCRUISE_START) {
-      this.pausedByReverseScrub = false;
-      this.userPausedCruise = false;
-    } else {
-      this.pausedByReverseScrub = false;
-    }
+    this.touchVelocityPx = 0;
+    if (!instant) this.springVelocity += this.cruiseVelocity;
+    this.cruiseVelocity = 0;
+    this.pausedByReverseScrub = false;
+    // Replaying or returning to the pad starts a fresh flight.
+    if (clamped < LIFTOFF) this.userPausedCruise = false;
     if (!instant) {
       this.wakeHud();
     }
@@ -114,6 +115,7 @@ export class SmoothTimelineController {
       this.pausedByReverseScrub = false;
     } else {
       this.userPausedCruise = true;
+      this.releaseCruise();
     }
     if (!silent) {
       this.wakeHud();
@@ -145,7 +147,7 @@ export class SmoothTimelineController {
       this.hudWakeTimer = Math.max(0, this.hudWakeTimer - dt);
     }
 
-    // Touch inertia after finger lift
+    // --- Apply touch inertia after finger lift ---
     if (!this.touchActive && Math.abs(this.touchVelocityPx) > 0.5) {
       const deltaScroll = (this.touchVelocityPx * dt) / this.maxScrollPx;
       this.applyUserDelta(deltaScroll);
@@ -155,38 +157,35 @@ export class SmoothTimelineController {
       }
     }
 
-    // Space-flight auto-cruise logic (1.8s ease-in, 0.6s ease-out)
-    const inSpaceRegime =
-      this.currentProgress >= SPACE_AUTOCRUISE_START &&
-      this.targetProgress >= SPACE_AUTOCRUISE_START - 0.001;
-    const baseCruiseRate = getAutoCruiseRateAt(this.currentProgress);
-
-    const wantsCruise =
-      inSpaceRegime &&
-      baseCruiseRate > 0 &&
-      !this.userPausedCruise &&
-      !this.pausedByReverseScrub &&
-      !this.reducedMotion &&
-      !this.touchActive &&
-      this.targetProgress < 1.0;
-
-    if (wantsCruise) {
-      this.cruiseEase = Math.min(1, this.cruiseEase + dt / 1.8);
-    } else {
-      this.cruiseEase = Math.max(0, this.cruiseEase - dt / 0.6);
+    // --- Hand over between the manual spring and cruise at matching speed ---
+    // Cruise moves both positions together, so none of its motion is queued in
+    // the spring when the next wheel event, reverse scrub or pause arrives.
+    const prevProgress = this.currentProgress;
+    const cruiseRate = getAutoCruiseRateAt(this.currentProgress);
+    const cruiseAllowed = cruiseRate > 0 && !this.isCruisePaused() && !this.touchActive;
+    if (!cruiseAllowed) {
+      this.releaseCruise();
+    } else if (this.cruiseVelocity === 0) {
+      const remaining = this.targetProgress - this.currentProgress;
+      if (
+        remaining >= 0 &&
+        remaining * this.smoothOmega <= cruiseRate &&
+        this.springVelocity >= 0 &&
+        this.springVelocity <= cruiseRate
+      ) {
+        this.cruiseVelocity = Math.max(this.springVelocity, 1e-6);
+        this.springVelocity = 0;
+        this.targetProgress = this.currentProgress;
+      }
     }
-
-    const easedEnvelope = this.cruiseEase * this.cruiseEase * (3 - 2 * this.cruiseEase);
-
-    if (easedEnvelope > 0.0001 && baseCruiseRate > 0) {
-      const cruiseStep = baseCruiseRate * easedEnvelope * dt;
-      this.targetProgress = clamp01(this.targetProgress + cruiseStep);
+    if (this.cruiseVelocity > 0) {
+      this.cruiseVelocity += (cruiseRate - this.cruiseVelocity) * (1 - Math.exp(-dt / 0.6));
+      this.currentProgress = clamp01(this.currentProgress + this.cruiseVelocity * dt);
+      this.targetProgress = this.currentProgress;
       this.syncWindowScroll(false);
     }
 
-    // Analytical critically damped spring (exact for any refresh rate: 60Hz, 120Hz, 144Hz, 240Hz)
-    // Produces velvety acceleration AND deceleration with zero overshoot and crisp control
-    const prevProgress = this.currentProgress;
+    // --- Integrate the critically damped manual spring ---
     if (this.reducedMotion) {
       const alpha = 1 - Math.exp(-20 * dt);
       this.currentProgress += (this.targetProgress - this.currentProgress) * alpha;
@@ -210,7 +209,7 @@ export class SmoothTimelineController {
 
     this.velocity = (this.currentProgress - prevProgress) / dt;
 
-    // Smooth pointer parallax
+    // --- Smooth pointer parallax ---
     const ptrAlpha = 1 - Math.exp(-4.5 * dt);
     const ptrScale = this.reducedMotion ? 0 : 1;
     this.pointerX += (this.pointerTargetX * ptrScale - this.pointerX) * ptrAlpha;
@@ -229,7 +228,7 @@ export class SmoothTimelineController {
       actLocal: local,
       pointerX: this.pointerX,
       pointerY: this.pointerY,
-      autoCruiseActive: wantsCruise && easedEnvelope > 0.02,
+      autoCruiseActive: this.cruiseVelocity > 0.02 * cruiseRate,
       autoCruisePausedByUser: this.userPausedCruise || this.pausedByReverseScrub,
       telemetry,
       reducedMotion: this.reducedMotion,
@@ -267,22 +266,30 @@ export class SmoothTimelineController {
 
   private applyUserDelta(deltaScroll: number): void {
     if (deltaScroll === 0) return;
+    this.releaseCruise();
+    const scroll = clamp01(scrollAtProgress(this.targetProgress) + deltaScroll);
+    this.scrubTo(progressAtScroll(scroll));
+    this.syncWindowScroll(false);
+  }
+
+  private scrubTo(progress: number): void {
     this.hasInteracted = true;
-    this.targetProgress = progressAtScroll(clamp01(scrollAtProgress(this.targetProgress) + deltaScroll));
-
-    if (deltaScroll < 0) {
-      if (
-        this.currentProgress >= SPACE_AUTOCRUISE_START ||
-        this.targetProgress >= SPACE_AUTOCRUISE_START
-      ) {
-        this.pausedByReverseScrub = true;
-      }
-    } else if (deltaScroll > 0) {
-      if (this.pausedByReverseScrub && !this.userPausedCruise) {
-        this.pausedByReverseScrub = false;
-      }
+    if (progress < this.targetProgress) {
+      this.pausedByReverseScrub = Math.max(this.currentProgress, this.targetProgress) >= LIFTOFF;
+    } else if (progress > this.targetProgress) {
+      this.pausedByReverseScrub = false;
     }
+    this.targetProgress = progress;
+    this.springVelocity += this.cruiseVelocity;
+    this.cruiseVelocity = 0;
+  }
 
+  // Coast to a stop. A lead of v / omega makes the spring decay exponentially from v without rebound.
+  private releaseCruise(): void {
+    if (this.cruiseVelocity === 0) return;
+    this.springVelocity = this.cruiseVelocity;
+    this.targetProgress = clamp01(this.currentProgress + this.cruiseVelocity / this.smoothOmega);
+    this.cruiseVelocity = 0;
     this.syncWindowScroll(false);
   }
 
@@ -317,13 +324,8 @@ export class SmoothTimelineController {
       return;
     }
     const nextProgress = progressAtScroll(clamp01(actualY / this.maxScrollPx));
-    const delta = nextProgress - this.targetProgress;
-    this.hasInteracted = true;
     this.lastSyncedScrollY = actualY;
-    this.targetProgress = nextProgress;
-    if (delta < 0 && nextProgress >= SPACE_AUTOCRUISE_START) {
-      this.pausedByReverseScrub = true;
-    }
+    this.scrubTo(nextProgress);
   };
 
   private readonly onResize = (): void => {
@@ -373,7 +375,7 @@ export class SmoothTimelineController {
       case ' ':
         if (target?.tagName === 'BUTTON') return;
         e.preventDefault();
-        if (this.currentProgress >= SPACE_AUTOCRUISE_START) {
+        if (this.currentProgress >= LIFTOFF) {
           this.toggleAutoCruise();
         } else {
           this.stepProgress(0.032);
@@ -420,6 +422,6 @@ export class SmoothTimelineController {
 
   private readonly onReducedMotionChange = (e: MediaQueryListEvent): void => {
     this.reducedMotion = e.matches;
-    if (this.reducedMotion) this.cruiseEase = 0;
+    if (this.reducedMotion) this.cruiseVelocity = 0;
   };
 }

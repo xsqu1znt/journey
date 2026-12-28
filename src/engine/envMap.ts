@@ -60,6 +60,7 @@ function panorama(generator: PMREMGenerator, site: Site) {
       } else {
         // Baked in the environmentRotation.z = -PI world frame: worldDir = (-x, -y, z).
         const wx = -cosLat * Math.cos(theta), wy = -sinLat, wz = cosLat * Math.sin(theta);
+        // Flight rotates this reference direction onto the ship-to-star ray each frame.
         const starDot = Math.max(-1, Math.min(1, wx * FAR_SUN.x + wy * FAR_SUN.y + wz * FAR_SUN.z));
         const starAng = Math.acos(starDot);
         const starCore = strip(starAng / 0.065) * 26;

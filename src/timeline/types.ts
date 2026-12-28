@@ -15,7 +15,7 @@ export interface ActDefinition {
   label: string;
   start: number;
   end: number;
-  /** Relative auto-cruise speed multiplier (0 = manual scroll only). */
+  /** Nominal progress per second while cruising (0 = manual scroll only). */
   autoCruiseRate: number;
   /** Where the primary 3D focal subject should sit so editorial copy has clean negative space. */
   focalBias: 'center' | 'right' | 'left' | 'lower';
@@ -31,7 +31,7 @@ export interface TelemetrySnapshot {
   dynamicPressure: number;
   /** 0..1 atmospheric density (1 at sea level, 0 above 120 km). */
   atmosphereDensity: number;
-  /** True once in orbital / deep-space auto-cruise regime. */
+  /** True once in orbital or deep-space flight. */
   inSpaceFlight: boolean;
 }
 

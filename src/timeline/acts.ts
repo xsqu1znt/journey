@@ -1,8 +1,10 @@
 import type { ActDefinition, ActId, TelemetrySnapshot } from './types.ts';
 
+export const LIFTOFF = 0.355;
+
 /**
  * Master cinematic timeline acts spanning normalized t in [0, 1].
- * Auto-cruise engages smoothly at t = 0.58 as Meridian-1 enters orbital & deep-space flight.
+ * Auto-cruise begins at liftoff, partway through ignition.
  */
 export const ACTS: readonly ActDefinition[] = [
   {
@@ -42,7 +44,7 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Liftoff',
     start: 0.34,
     end: 0.46,
-    autoCruiseRate: 0,
+    autoCruiseRate: 0.004,
     focalBias: 'center',
   },
   {
@@ -52,7 +54,7 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Twilight Plume',
     start: 0.46,
     end: 0.58,
-    autoCruiseRate: 0,
+    autoCruiseRate: 0.0045,
     focalBias: 'left',
   },
   {
@@ -87,60 +89,68 @@ export const ACTS: readonly ActDefinition[] = [
   },
 ] as const;
 
-export const SPACE_AUTOCRUISE_START = 0.58;
-// The first 99 viewport percent cover the opening. The rest retains the
-// original 47 viewports per unit of progress. The spacer includes the viewport.
-export const SCROLL_BUDGET_VH = 4100;
-const travel = SCROLL_BUDGET_VH - 100;
-const pad = ACTS[2].start;
-const normalRate = 4700;
-const padDistance = travel - (1 - pad) * normalRate;
-const blend = 0.012;
-const start = pad - blend;
-const introRate = (padDistance - normalRate * blend / 2) / (pad - blend / 2);
-const acceleration = (normalRate - introRate) / blend;
+// Distance per unit of progress (vh). Linear ramps keep wheel sensitivity
+// continuous across the pad reveal and liftoff without changing act timings.
+const scrollRates = [
+  [0, 3600],
+  [ACTS[2].start - 0.05, 3600],
+  [ACTS[2].start + 0.05, 4700],
+  [LIFTOFF - 0.045, 4700],
+  [LIFTOFF + 0.045, 7500],
+  [1, 7500],
+];
+let travel = 0;
+const segments = scrollRates.slice(1).map(([end, endRate], i) => {
+  const [start, rate] = scrollRates[i];
+  const distance = travel;
+  const slope = (endRate - rate) / (end - start);
+  travel += (end - start) * (rate + endRate) / 2;
+  return { start, end, rate, slope, distance, endDistance: travel };
+});
+
+export const SCROLL_BUDGET_VH = travel + 100;
 
 export function scrollAtProgress(p: number) {
-  if (p >= pad) return 1 - (1 - p) * normalRate / travel;
-  return (introRate * p + acceleration * Math.max(0, p - start) ** 2 / 2) / travel;
+  for (const { start, end, rate, slope, distance } of segments) {
+    if (p >= end) continue;
+    const offset = p - start;
+    return (distance + offset * (rate + slope * offset / 2)) / travel;
+  }
+  return 1;
 }
 
 export function progressAtScroll(scroll: number) {
   const distance = scroll * travel;
-  if (distance >= padDistance) return 1 - (travel - distance) / normalRate;
-  const offset = distance - introRate * start;
-  if (offset <= 0) return distance / introRate;
-  // Rationalized positive root of the constant-acceleration transition.
-  return start + 2 * offset / (introRate + Math.sqrt(introRate ** 2 + 2 * acceleration * offset));
+  for (const segment of segments) {
+    if (distance >= segment.endDistance) continue;
+    const { start, rate, slope } = segment;
+    const offset = distance - segment.distance;
+    // Rationalized quadratic root also covers constant-rate segments.
+    return start + 2 * offset / (rate + Math.sqrt(rate ** 2 + 2 * slope * offset));
+  }
+  return 1;
 }
 
 /**
  * Piecewise smoothstepped auto-cruise velocity curve [t, progress/sec].
  */
 const CRUISE_KEYS: readonly (readonly [number, number])[] = [
+  [LIFTOFF, 0.004],
+  [0.39, 0.005],
+  [0.429, 0.0038], // Hold on the engine
+  [0.48, 0.0055],
+  [0.543, 0.0038], // Twilight plume
   [0.58, 0.005],
   [0.63, 0.0038], // Gentle breath over Earthrise
   [0.69, 0.0046], // Departure burn
-  [0.712, 0.0024],
-  [0.734, 0.0018], // Pan calmly forward onto the approaching Moon
-  [0.746, 0.00155], // Moon rises ahead as a crescent
-  [0.758, 0.00195], // Moon grows ahead
-  [0.772, 0.00135], // Curve smoothly into Earthset
-  [0.785, 0.00140], // Hold the Earthset (~10s crossing, camera still)
-  [0.806, 0.00140],
-  [0.822, 0.0026], // Sweep over periapsis & separate upper stage
-  [0.844, 0.0034], // Rise over the far limb toward the destination star
-  [0.860, 0.0018], // Hold as the star clears the huge lunar limb
-  [0.868, 0.00112], // Slow drift ahead of the probe into the look-back
-  [0.880, 0.00145],
-  [0.894, 0.00215], // Round Moon visibly falling away behind the probe
-  [0.903, 0.00215],
-  [0.907, 0.0029], // Cross the dark gap quickly while keeping look rate <= 12 deg/s
-  [0.911, 0.00192],
-  [0.916, 0.00192],
-  [0.921, 0.00148],
-  [0.925, 0.00148],
-  [0.929, 0.00168],
+  [0.712, 0.0030],
+  [0.746, 0.0022], // Moon rises ahead as a crescent
+  [0.772, 0.0018], // Curve smoothly into Earthset
+  [0.785, 0.0015], // Drift through the Earthset
+  [0.806, 0.0015],
+  [0.830, 0.0025], // Sweep over periapsis & separate upper stage
+  [0.858, 0.0024], // The destination star clears the lunar limb
+  [0.905, 0.0034], // The Moon falls away as the wings deploy
   [0.935, 0.0024], // Deep-space straightaway
   [0.946, 0.0028], // Exoplanet reveal
   [0.962, 0.0021], // Long, slow final departure bank
@@ -201,17 +211,17 @@ export function getActAt(t: number): { act: ActDefinition; local: number } {
 
 /**
  * Returns the position-based auto-cruise progress/sec rate at timeline position `t`.
- * Never drops to zero inside [0.58, 1.0); smooth engage/release is applied in wall-clock time
- * by SmoothTimelineController (1.8s in, 0.6s out).
+ * Positive from liftoff to the end. The controller eases in after manual input.
  */
 export function getAutoCruiseRateAt(t: number): number {
-  if (t < SPACE_AUTOCRUISE_START || t >= 1.0) return 0;
+  if (t < LIFTOFF || t >= 1.0) return 0;
   for (let i = 0; i < CRUISE_KEYS.length - 1; i++) {
     const [t0, r0] = CRUISE_KEYS[i];
     const [t1, r1] = CRUISE_KEYS[i + 1];
     if (t <= t1) {
       const s = smoothstep(t0, t1, t);
-      return lerp(r0, r1, s);
+      // Settle onto the held end frame over the last few seconds.
+      return Math.min(lerp(r0, r1, s), (1 - t) / 2.4);
     }
   }
   return CRUISE_KEYS[CRUISE_KEYS.length - 1][1];
@@ -223,7 +233,7 @@ export function getHudSilentState(t: number): 'visible' | 'hidden' | 'clock-only
     if (t >= w.start && t <= w.end) {
       if (w.hudMode === 'hidden') return 'hidden';
       if (w.hudMode === 'clock-only-until-liftoff') {
-        return t <= 0.355 ? 'clock-only' : 'hidden';
+        return t <= LIFTOFF ? 'clock-only' : 'hidden';
       }
       return 'visible';
     }
@@ -258,9 +268,9 @@ export function computeTelemetry(t: number): TelemetrySnapshot {
     };
   }
 
-  if (clamped < 0.355) {
+  if (clamped < LIFTOFF) {
     // Assembly timelapse countdown: T-48:00:00 down to T-00:00:00 at ignition
-    const p = rangeProgress(clamped, 0.17, 0.355);
+    const p = rangeProgress(clamped, 0.17, LIFTOFF);
     const remainingSec = Math.max(0, Math.round(Math.pow(1 - p, 2.8) * 172800));
     const hrs = Math.floor(remainingSec / 3600);
     const mins = Math.floor((remainingSec % 3600) / 60);
@@ -287,7 +297,7 @@ export function computeTelemetry(t: number): TelemetrySnapshot {
 
   if (clamped < 0.46) {
     // Ignition -> Liftoff -> Max-Q -> Upper Ascent (0 -> 62 km, 0 -> 2.15 km/s, T+00:00:00 -> T+00:02:15)
-    const p = rangeProgress(clamped, 0.355, 0.46);
+    const p = rangeProgress(clamped, LIFTOFF, 0.46);
     const tSec = Math.round(p * 135);
     const alt = Math.pow(p, 1.85) * 62;
     const vel = Math.pow(p, 1.45) * 2.15;
