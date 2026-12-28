@@ -2,7 +2,6 @@ import type { ActDefinition, ActId, TelemetrySnapshot } from './types.ts';
 
 /**
  * Master cinematic timeline acts spanning normalized t in [0, 1].
- * Scroll budget: 2000lvh (20lvh per 0.01 of t).
  * Auto-cruise engages smoothly at t = 0.58 as Meridian-1 enters orbital & deep-space flight.
  */
 export const ACTS: readonly ActDefinition[] = [
@@ -89,24 +88,63 @@ export const ACTS: readonly ActDefinition[] = [
 ] as const;
 
 export const SPACE_AUTOCRUISE_START = 0.58;
-export const SCROLL_BUDGET_VH = 4800;
+// The first 99 viewport percent cover the opening. The rest retains the
+// original 47 viewports per unit of progress. The spacer includes the viewport.
+export const SCROLL_BUDGET_VH = 4100;
+const travel = SCROLL_BUDGET_VH - 100;
+const pad = ACTS[2].start;
+const normalRate = 4700;
+const padDistance = travel - (1 - pad) * normalRate;
+const blend = 0.012;
+const start = pad - blend;
+const introRate = (padDistance - normalRate * blend / 2) / (pad - blend / 2);
+const acceleration = (normalRate - introRate) / blend;
+
+export function scrollAtProgress(p: number) {
+  if (p >= pad) return 1 - (1 - p) * normalRate / travel;
+  return (introRate * p + acceleration * Math.max(0, p - start) ** 2 / 2) / travel;
+}
+
+export function progressAtScroll(scroll: number) {
+  const distance = scroll * travel;
+  if (distance >= padDistance) return 1 - (travel - distance) / normalRate;
+  const offset = distance - introRate * start;
+  if (offset <= 0) return distance / introRate;
+  // Rationalized positive root of the constant-acceleration transition.
+  return start + 2 * offset / (introRate + Math.sqrt(introRate ** 2 + 2 * acceleration * offset));
+}
 
 /**
  * Piecewise smoothstepped auto-cruise velocity curve [t, progress/sec].
- * Keeps smooth, unbroken forward orbital momentum (~96s from t = 0.58 to t = 1.00)
- * with gentle musical modulation (±20% rather than abrupt slow-downs or sudden brakes).
  */
 const CRUISE_KEYS: readonly (readonly [number, number])[] = [
   [0.58, 0.005],
   [0.63, 0.0038], // Gentle breath over Earthrise
-  [0.69, 0.0046], // Continuous Earthset sweep
-  [0.74, 0.0054], // Translunar coast
-  [0.79, 0.0042], // Closing on the Moon
-  [0.835, 0.0048], // Lunar gravity-assist slingshot momentum!
-  [0.885, 0.0046], // Unveiling deep space
-  [0.93, 0.0042], // Approaching exoplanet
-  [0.97, 0.0038], // Finale reveal
-  [1.0, 0.0032],
+  [0.69, 0.0046], // Departure burn
+  [0.712, 0.0024],
+  [0.734, 0.0018], // Pan calmly forward onto the approaching Moon
+  [0.746, 0.00155], // Moon rises ahead as a crescent
+  [0.758, 0.00195], // Moon grows ahead
+  [0.772, 0.00135], // Curve smoothly into Earthset
+  [0.785, 0.00140], // Hold the Earthset (~10s crossing, camera still)
+  [0.806, 0.00140],
+  [0.822, 0.0026], // Sweep over periapsis & separate upper stage
+  [0.844, 0.0034], // Rise over the far limb toward the destination star
+  [0.860, 0.0018], // Hold as the star clears the huge lunar limb
+  [0.868, 0.00112], // Slow drift ahead of the probe into the look-back
+  [0.880, 0.00145],
+  [0.894, 0.00215], // Round Moon visibly falling away behind the probe
+  [0.903, 0.00215],
+  [0.907, 0.0029], // Cross the dark gap quickly while keeping look rate <= 12 deg/s
+  [0.911, 0.00192],
+  [0.916, 0.00192],
+  [0.921, 0.00148],
+  [0.925, 0.00148],
+  [0.929, 0.00168],
+  [0.935, 0.0024], // Deep-space straightaway
+  [0.946, 0.0028], // Exoplanet reveal
+  [0.962, 0.0021], // Long, slow final departure bank
+  [1.0, 0.0018],
 ];
 
 export interface SilentWindow {
@@ -116,14 +154,14 @@ export interface SilentWindow {
 }
 
 export const SILENT_WINDOWS: readonly SilentWindow[] = [
-  { start: 0.065, end: 0.095, hudMode: 'hidden' },
-  { start: 0.158, end: 0.19, hudMode: 'hidden' },
+  { start: 0.065, end: 0.078, hudMode: 'hidden' },
+  { start: 0.162, end: 0.19, hudMode: 'hidden' },
   { start: 0.32, end: 0.405, hudMode: 'clock-only-until-liftoff' },
   { start: 0.45, end: 0.518, hudMode: 'hidden' },
   { start: 0.565, end: 0.63, hudMode: 'hidden' },
-  { start: 0.695, end: 0.755, hudMode: 'visible' },
-  { start: 0.81, end: 0.885, hudMode: 'hidden' },
-  { start: 0.935, end: 0.965, hudMode: 'hidden' },
+  { start: 0.695, end: 0.742, hudMode: 'visible' },
+  { start: 0.768, end: 0.928, hudMode: 'hidden' },
+  { start: 0.948, end: 0.954, hudMode: 'hidden' },
 ];
 
 export function clamp01(v: number): number {
@@ -202,7 +240,7 @@ function pad2(n: number): string {
  * - Continuous monotonic mission clock across all act seams
  * - LEO orbital velocity reaches 7.79 km/s at 185 km, burns to 10.92 km/s at TLI
  * - Translunar coast obeys realistic vis-viva velocity decay (7.8 -> 3.5 -> 1.4 km/s over 378,000 km)
- * - Deep-space kick stage reaches 16.6 km/s by t = 0.885
+ * - Deep-space kick stage reaches 16.6 km/s by t = 0.895
  */
 export function computeTelemetry(t: number): TelemetrySnapshot {
   const clamped = clamp01(t);
@@ -346,17 +384,17 @@ export function computeTelemetry(t: number): TelemetrySnapshot {
     };
   }
 
-  if (clamped < 0.86) {
+  if (clamped < 0.824) {
     // Translunar Coast: 6,400 km -> 384,400 km over ~74h (T+01:36 -> T+3D 04H)
-    // Realistic Keplerian vis-viva decay: 7.80 km/s at 6,400 km -> 3.5 km/s at 50,000 km -> 1.4 km/s at 200,000 km -> 1.05 km/s near Moon
-    const p = rangeProgress(clamped, 0.73, 0.86);
+    // Realistic Keplerian vis-viva decay: 7.80 km/s at 6,400 km -> 3.5 km/s at 50,000 km -> 1.4 km/s at 200,000 km -> 1.08 km/s near Moon
+    const p = rangeProgress(clamped, 0.73, 0.824);
     const totalHours = 1.6 + p * 74.4;
     const days = Math.floor(totalHours / 24);
     const hrs = Math.floor(totalHours % 24);
     const mins = Math.floor((totalHours * 60) % 60);
 
     // Distance progression (faster early when moving fast, slower near apogee)
-    const distKm = 6400 + Math.pow(p, 1.18) * 378000;
+    const distKm = 6400 + (1 - (1 - p) ** 2) * 378000;
     // Vis-viva-shaped velocity curve matching 7.8 @ 6,400km, ~3.5 @ 50,000km, ~1.4 @ 200,000km
     const mu = 398600.44;
     const r = distKm + 6371;
@@ -381,18 +419,15 @@ export function computeTelemetry(t: number): TelemetrySnapshot {
     };
   }
 
-  // Deep Space Survey (0.86 -> 1.00):
-  // Kick-stage departure & lunar gravity assist completes inside the Moon silence (0.86 -> 0.885),
-  // reaching 16.60 km/s hyperbolic excess velocity by t = 0.885 before the 77,000-year beat!
-  const p = rangeProgress(clamped, 0.86, 1.0);
-  const rampToCruise = smoothstep(0.86, 0.885, clamped);
-  const vel = lerp(1.12, 16.6, rampToCruise);
-  const days = Math.round(3 + Math.pow(p, 1.65) * 215);
-  const au = 0.0026 + Math.pow(p, 1.95) * 1.84;
-
+  // --- Leave lunar periapsis and accelerate onto the interstellar track ---
+  const p = rangeProgress(clamped, 0.824, 1);
+  const rampToCruise = smoothstep(0.824, 0.895, clamped);
+  const vel = lerp(1.08, 16.6, rampToCruise);
+  const days = Math.floor(76 / 24 + Math.pow(p, 2.4) * 215);
+  const au = 384400 / 149597870 + Math.pow(p, 2.8) * 1.84;
   const altText =
     au < 0.02
-      ? `${Math.round(384400 + p * 2600000).toLocaleString('en-US')} km`
+      ? `${Math.round(au * 149597870).toLocaleString('en-US')} km`
       : `${au.toFixed(2)} AU`;
 
   return {

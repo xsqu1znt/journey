@@ -60,9 +60,9 @@ export const STORY_BEATS: readonly StoryBeat[] = [
   },
   {
     id: 'old-light',
-    startT: 0.095,
-    peakT: 0.128,
-    endT: 0.158,
+    startT: 0.078,
+    peakT: 0.12,
+    endT: 0.162,
     position: 'center-low',
     eyebrow: null,
     headline: 'Some of this light left before we had telescopes.',
@@ -141,9 +141,9 @@ export const STORY_BEATS: readonly StoryBeat[] = [
   },
   {
     id: 'coast',
-    startT: 0.757,
-    peakT: 0.783,
-    endT: 0.805,
+    startT: 0.742,
+    peakT: 0.756,
+    endT: 0.768,
     position: 'left-center',
     eyebrow: null,
     headline: 'The burn took minutes. The quiet takes three days.',
@@ -152,12 +152,12 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 18,
   },
-  // 0.810 – 0.885 SILENCE: Moon silhouette & deep-space departure
+  // 0.768 – 0.928 SILENCE: Moon approach, Earthset, slingshot & receding Moon look-back
   {
     id: 'distance',
-    startT: 0.888,
-    peakT: 0.91,
-    endT: 0.93,
+    startT: 0.928,
+    peakT: 0.938,
+    endT: 0.948,
     position: 'center',
     eyebrow: null,
     headline: 'The nearest star is 77,000 years away.',
@@ -166,11 +166,11 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 22,
   },
-  // 0.935 – 0.965 SILENCE: last look back
+  // 0.948 – 0.954 SILENCE: exoplanet approach
   {
     id: 'finale',
-    startT: 0.968,
-    peakT: 0.985,
+    startT: 0.954,
+    peakT: 0.966,
     endT: 1.0,
     position: 'center',
     eyebrow: null,

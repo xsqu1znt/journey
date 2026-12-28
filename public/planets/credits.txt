@@ -1,0 +1,21 @@
+Earth imagery from NASA Earth Observatory
+
+Blue Marble Next Generation, July 2004, unshaded surface and derived water mask
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/base-map/
+
+GEBCO elevation, packed with the water mask and city lights
+https://science.nasa.gov/earth/earth-observatory/blue-marble-next-generation/topography-bathymetry-maps/
+
+Black Marble 2016, NASA Earth Observatory, Suomi NPP VIIRS
+https://science.nasa.gov/earth/earth-observatory/earth-at-night/maps/
+
+Blue Marble 2002 cloud composite
+https://assets.science.nasa.gov/content/dam/science/esd/eo/content-feature/bluemarble/images/cloud_combined_2048.jpg
+
+CGI Moon Kit, NASA Goddard Scientific Visualization Studio, Ernie Wright
+LROC WAC colour (NASA/GSFC/Arizona State University) and LOLA elevation (NASA/GSFC/MIT)
+https://svs.gsfc.nasa.gov/4720/
+lroc_color_poles_8k.tif and ldem_16_uint.tif
+
+Maps have been resampled and encoded as WebP. Fine weather and regolith
+are procedural approximations. The exoplanet is an artistic rendering.

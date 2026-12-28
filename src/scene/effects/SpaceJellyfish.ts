@@ -21,6 +21,7 @@ export class SpaceJellyfish {
     for (let i = 0; i < 3; i++) {
       const mat = new MeshBasicNodeMaterial({ side: DoubleSide, transparent: true, depthWrite: false,
         blending: AdditiveBlending });
+      mat.lights = false;
       const t = float(1).sub(uv().y), a = uv().x.mul(6.283185);
       const wave = sin(t.mul(19).sub(this.clock.mul(1.35)).add(i * 0.85));
       const fold = sin(a.mul(13).add(t.mul(3))).add(cos(a.mul(21).sub(t.mul(7))).mul(0.57));
@@ -48,6 +49,7 @@ export class SpaceJellyfish {
     const angle = seed.x.mul(6.283), life = seed.y.add(this.clock.mul(0.056)).fract();
     const radial = life.pow(0.78).mul(seed.z.mul(42).add(27));
     const mist = new SpriteNodeMaterial({ transparent: true, blending: AdditiveBlending, depthWrite: false });
+    mist.lights = false;
     mist.positionNode = vec3(sin(angle).mul(radial), life.mul(-134), cos(angle).mul(radial));
     const projected = modelViewMatrix.mul(vec4(0, 1, 0, 0)).xy;
     mist.rotationNode = atan(projected.y, projected.x).sub(Math.PI / 2).add(seed.x.sub(0.5).mul(0.54));
@@ -64,11 +66,10 @@ export class SpaceJellyfish {
 
   update(state: TimelineState) {
     const p = state.progress;
-    this.root.visible = p > 0.45 && p < 0.574;
-    if (!this.root.visible) return;
     const spread = ease(0.45, 0.495, p);
     const trail = ease(0.508, 0.574, p);
     this.strength.value = spread * (1 - trail);
+    this.root.visible = this.strength.value > 0;
     this.clock.value = state.reducedMotion ? 0 : state.time;
     this.root.scale.set(0.17 + spread + trail, 0.42 + spread * 0.58, 0.17 + spread + trail);
   }

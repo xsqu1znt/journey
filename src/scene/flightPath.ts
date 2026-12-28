@@ -1,169 +1,184 @@
 import { Vector3 } from 'three/webgpu';
-import { clamp01, smoothstep as ease } from '../timeline/acts.ts';
+import { smoothstep as ease } from '../timeline/acts.ts';
 
-/**
- * Unified 3D curved flight kinematics for Meridian-1.
- *
- * Coordinate convention in camera-relative orbital space:
- * - pitch α (deg): angle from horizontal (+90 = straight up, 0 = level, <0 = slight downward)
- * - yaw (deg): angle around Y from +X right:
- *     - yaw < 0 (e.g. -48°): nose points forward-right AND TOWARD camera (+Z) -> front 3/4 hero angle!
- *     - yaw = 0: pure broadside right (+X)
- *     - yaw > 0 (e.g. +56°): nose points forward-right AND INTO screen (-Z) -> flatter 3/4 rear chase toward exoplanet!
- *     - yaw > +90° (e.g. +116°): nose banks LEFT-AND-FORWARD (-X, -Z) as probe gracefully exits left!
- * - bank (deg): organic 3D roll around the vehicle's longitudinal axis (gentle right bank past Earth,
- *     dynamic upward 3D bank pulling around the Moon, graceful left bank on finale exit).
- */
+// Launch vertical is +Y, ascent pitches into +X, and the lunar gravity assist
+// bends downward in the XY plane around a Moon moving at one constant inertial
+// velocity on the same physical clock that drives the ship.
+export const EARTH_RADIUS = 48000;
+export const MOON_RADIUS = 18000;
+export const PLANET_RADIUS = 90000;
+export const SUN = new Vector3(0.24, 0.14, -0.96).normalize();
+export const EARTH = new Vector3(0, -EARTH_RADIUS * 1.041, 0);
 
-const DEG = Math.PI / 180;
+const launch = 0.355;
 
-// [progress p, pitch α (deg), yaw (deg), bank roll (deg)]
-const FLIGHT_KEYS: readonly (readonly [number, number, number, number])[] = [
-  [0.0, 90, 0, 0],
-  [0.355, 90, 0, 0], // Vertical liftoff
-  [0.382, 82, 2, 0], // Tower clearance & initial pitchover
-  [0.415, 62, 6, 4], // Diagonal gravity turn entering cloud deck
-  [0.448, 46, 10, 6], // Exiting cloud deck
-  [0.495, 34, -8, 4], // Twilight jellyfish — beginning rotation toward front 3/4 angle
-  [0.545, 26, -34, 8], // Stage sep & fairing jettison — rotating toward head-on 3/4 angle
-  [0.59, 20, -48, 12], // Front 3/4 hero view — Earth rises from bottom-left behind the tail!
-  [0.655, 16, -46, 18], // Flying away from Earth, banking gently to the right
-  [0.72, 14, -38, 22], // Earth shrinking behind tail, Moon entering from right
-  [0.775, 14, -22, 26], // Approaching Moon's sunlit limb (Earth clearly visible below/right of text)
-  [0.815, 12, 4, 46], // Lunar periapsis & NASA Earthset — pulled by lunar gravity, banking up/into 3D turn!
-  [0.852, 8, 36, 72], // Slingshot around the Moon — crisp 3D upward bank (wings beginning to unfold!)
-  [0.89, -2, 54, 24], // Flattening out into 3/4 rear-chase angle pointing directly into screen at exoplanet
-  [0.932, -1, 58, 4], // Flat, steady approach angle flying toward the ringed exoplanet
-  [0.966, 3, 98, -40], // Banking gracefully to the left as probe curves off-screen
-  [1.0, 6, 126, -52], // Cleared cleanly off left in a smooth bank, leaving the ringed exoplanet finale
-];
+// --- Real Newtonian hyperbolic flyby parameters (in Rm and physical clock tau) ---
+const periapsisRadiusRm = 1.11;
+const deflectionRad = 114 * Math.PI / 180;
+const periapsisP = 0.824;
+const passClockRate = 3.60;
+const depClockBoost = 225;
+const depClockStart = 0.854;
+const depClockEnd = 0.908;
 
-function hermiteTangent(
-  a: readonly number[],
-  b: readonly number[],
-  c: readonly number[],
-  col: number,
-): number {
-  if (a === b || b === c) return 0;
-  const left = (b[col] - a[col]) / (b[0] - a[0]);
-  const right = (c[col] - b[col]) / (c[0] - b[0]);
-  return left * right > 0 ? (2 * left * right) / (left + right) : 0;
+const inAxis = new Vector3(1, 0, 0);
+const inwardAxis = new Vector3(0, -1, 0);
+// Modest constant inertial Moon velocity in Rm per unit tau (passes ahead-and-below
+// so the ship swings over the Moon's sunlit northern hemisphere and gains +60% speed).
+const lunarVelocity = inAxis.clone().multiplyScalar(-0.30).addScaledVector(inwardAxis, 0.20);
+const incomingSpeed = 1.0;
+
+// --- Solve the 2-body hyperbolic orbit in the Moon's rest frame ---
+const incomingRel = inAxis.clone().multiplyScalar(incomingSpeed).sub(lunarVelocity);
+const vxIn = incomingRel.dot(inAxis);
+const vyIn = incomingRel.dot(inwardAxis);
+const vInf = Math.hypot(vxIn, vyIn);
+const thetaIn = Math.atan2(vyIn, vxIn);
+const eccentricity = 1 / Math.sin(deflectionRad / 2);
+const semiMajor = periapsisRadiusRm / (eccentricity - 1);
+const muMoon = semiMajor * vInf * vInf;
+const meanMotion = Math.sqrt(muMoon / (semiMajor * semiMajor * semiMajor));
+const semiMinor = semiMajor * Math.sqrt(eccentricity * eccentricity - 1);
+const thetaPeri = thetaIn + deflectionRad / 2;
+const phiPeri = thetaPeri - Math.PI / 2;
+// Unit Moon-to-ship vector and unit relative velocity vector at periapsis.
+const periHat = inAxis.clone().multiplyScalar(Math.cos(phiPeri)).addScaledVector(inwardAxis, Math.sin(phiPeri));
+const velPeriHat = inAxis.clone().multiplyScalar(Math.cos(thetaPeri)).addScaledVector(inwardAxis, Math.sin(thetaPeri));
+
+const outboundRel = inAxis.clone().multiplyScalar(vInf * Math.cos(thetaIn + deflectionRad))
+  .addScaledVector(inwardAxis, vInf * Math.sin(thetaIn + deflectionRad));
+const outboundVelPhys = outboundRel.clone().add(lunarVelocity);
+const outbound = outboundVelPhys.clone().normalize();
+const outboundSide = new Vector3(0, 0, 1);
+
+function ascentSpeed(p: number) {
+  const ascent = 1380 * Math.max(0, p - launch) / 0.105 ** 2;
+  const orbit = ascent + (162000 - ascent) * ease(0.55, 0.66, p);
+  return orbit + (4400000 - orbit) * ease(0.663, 0.739, p);
 }
 
-function sampleFlightKey(p: number, col: number): number {
-  const clamped = clamp01(p);
-  let i = 0;
-  while (i < FLIGHT_KEYS.length - 2 && clamped > FLIGHT_KEYS[i + 1][0]) i++;
-  const a = FLIGHT_KEYS[Math.max(0, i - 1)];
-  const b = FLIGHT_KEYS[i];
-  const c = FLIGHT_KEYS[i + 1];
-  const d = FLIGHT_KEYS[Math.min(i + 2, FLIGHT_KEYS.length - 1)];
-  const span = c[0] - b[0];
-  if (span <= 0) return b[col];
-  const t = (clamped - b[0]) / span;
-  const u = t * t * (3 - 2 * t);
-  return (
-    b[col] +
-    (c[col] - b[col]) * u +
-    t * (1 - t) * span * ((1 - t) * hermiteTangent(a, b, c, col) - t * hermiteTangent(b, c, d, col))
-  );
+function ascentPitchRad(p: number) {
+  return Math.PI / 2 * (1 - ease(launch, 0.557, p));
 }
 
-/** Flight pitch angle α(p) in radians measured from horizontal. */
-export function flightPitchRad(p: number): number {
-  return sampleFlightKey(p, 1) * DEG;
+// --- Shared physical clock d(tau)/dp driving both ship and Moon ---
+function clockRateAt(p: number) {
+  const base = ascentSpeed(p) / MOON_RADIUS;
+  const pass = base + (passClockRate - base) * ease(0.742, 0.784, p);
+  const dep = pass + depClockBoost * ease(depClockStart, depClockEnd, p);
+  const transit = ease(0.914, 0.948, p) * (1 - ease(0.952, 0.997, p));
+  return dep + transit * 3740;
 }
 
-/** 3D flight yaw angle in radians (- = toward camera front-3/4, + = into screen rear-chase, >90° = left exit). */
-export function flightYawRad(p: number): number {
-  return sampleFlightKey(p, 2) * DEG;
+const steps = 4000;
+const clockRates = Array.from({ length: steps + 1 }, (_, i) => clockRateAt(i / steps));
+const clocks = [0];
+for (let i = 1; i <= steps; i++) {
+  clocks.push(clocks[i - 1] + 0.5 * (clockRates[i - 1] + clockRates[i]) / steps);
 }
 
-/** Organic 3D bank roll angle in radians around the flight axis. */
-export function flightBankRad(p: number): number {
-  return sampleFlightKey(p, 3) * DEG;
+function sampleClock(p: number) {
+  const index = p * steps;
+  const i = Math.min(steps - 1, Math.floor(index));
+  const f = index - i;
+  return clocks[i]
+    + clockRates[i] * f * (1 - 0.5 * f) / steps
+    + clockRates[i + 1] * 0.5 * f * f / steps;
 }
 
-/** Writes the unit 3D rocket nose vector during world-locked atmospheric ascent into `out`. */
-export function flightAxisWorld(p: number, out: Vector3): Vector3 {
-  const alpha = flightPitchRad(p);
-  const yaw = Math.max(0, flightYawRad(p)); // Keep atmospheric gravity turn purely forward-right
-  const horiz = Math.cos(alpha);
-  return out.set(horiz * Math.cos(yaw), Math.sin(alpha), -horiz * Math.sin(yaw)).normalize();
-}
-
-// --- Precomputed exact integrated 3D ascent path (p in [0.355, 0.48]) ---
-// Guarantees launch pad & ascent cloud layers move strictly opposite the rocket nose!
-const ASCENT_START = 0.355;
-const ASCENT_END = 0.48;
-const ASCENT_STEPS = 128;
-const ascentX = new Float32Array(ASCENT_STEPS + 1);
-const ascentY = new Float32Array(ASCENT_STEPS + 1);
-const ascentZ = new Float32Array(ASCENT_STEPS + 1);
-
-{
-  const tmp = new Vector3();
-  const dp = (ASCENT_END - ASCENT_START) / ASCENT_STEPS;
-  let x = 0;
-  let y = 0;
-  let z = 0;
-  for (let i = 0; i < ASCENT_STEPS; i++) {
-    const pMid = ASCENT_START + (i + 0.5) * dp;
-    const u = (pMid - ASCENT_START) / (0.46 - ASCENT_START);
-    const speed = (1380 * Math.max(0, u)) / (0.46 - ASCENT_START);
-    flightAxisWorld(pMid, tmp);
-    x += tmp.x * speed * dp;
-    y += tmp.y * speed * dp;
-    z += tmp.z * speed * dp;
-    ascentX[i + 1] = x;
-    ascentY[i + 1] = y;
-    ascentZ[i + 1] = z;
+// --- Evaluate exact Keplerian hyperbolic velocity in Moon's rest frame ---
+function solveHyperbolicAnomaly(tauRel: number) {
+  const meanAnomaly = meanMotion * tauRel;
+  let H = Math.asinh(meanAnomaly / eccentricity);
+  for (let k = 0; k < 10; k++) {
+    const f = eccentricity * Math.sinh(H) - H - meanAnomaly;
+    const fp = eccentricity * Math.cosh(H) - 1;
+    const dH = f / fp;
+    H -= dH;
+    if (Math.abs(dH) < 1e-13) break;
   }
+  return H;
 }
 
-/** Writes exact integrated 3D vehicle displacement since liftoff (in local tracking metres) into `out`. */
-export function sampleAscentDisplacement(p: number, out: Vector3): Vector3 {
-  if (p <= ASCENT_START) return out.set(0, 0, 0);
-  const f = clamp01((p - ASCENT_START) / (ASCENT_END - ASCENT_START)) * ASCENT_STEPS;
-  const i0 = Math.min(ASCENT_STEPS - 1, Math.floor(f));
-  const frac = f - i0;
-  return out.set(
-    ascentX[i0] + (ascentX[i0 + 1] - ascentX[i0]) * frac,
-    ascentY[i0] + (ascentY[i0 + 1] - ascentY[i0]) * frac,
-    ascentZ[i0] + (ascentZ[i0 + 1] - ascentZ[i0]) * frac,
-  );
+function hyperbolicVelRel(tauRel: number, out: Vector3) {
+  const H = solveHyperbolicAnomaly(tauRel);
+  const dTauDH = (eccentricity * Math.cosh(H) - 1) / meanMotion;
+  return out.copy(periHat).multiplyScalar(-semiMajor * Math.sinh(H) / dTauDH)
+    .addScaledVector(velPeriHat, semiMinor * Math.cosh(H) / dTauDH);
 }
 
-// --- Lunar Flyby & NASA Earthset Timing Constants ---
-export const MOON_START = 0.70;
-export const MOON_PERIAPSIS = 0.822;
-export const MOON_END = 0.895;
+const clockAtPeri = sampleClock(periapsisP);
+const tmpVel = new Vector3();
 
-/**
- * Smooth continuous Moon path sweeping right -> center -> left across the foreground
- * (depth = 428, cleanly occluding the distant Earth at depth = 980 for an authentic 3D Earthset!).
- */
-export function sampleMoonScreenPos(p: number, out: { x: number; y: number }): void {
-  const m = clamp01((p - MOON_START) / (MOON_END - MOON_START));
-  // Strictly monotonic right-to-left sweep accelerating smoothly through periapsis (m ~ 0.64):
-  // - m = 0.00 (t=0.700): x = +1.55 (entering right)
-  // - m = 0.44 (t=0.785): x = +0.58 (framed right, clearing left-aligned coast copy)
-  // - m = 0.59 (t=0.812): x = +0.22 (sunlit left limb crosses x ~ -0.18 -> exact NASA Earthset!)
-  // - m = 0.75 (t=0.842): x = -0.45 (sweeping past left as probe banks around it)
-  // - m = 1.00 (t=0.895): x = -1.78 (exited cleanly off left)
-  out.x = 1.55 - 1.52 * m - 1.81 * m * m;
-  // Gentle orbital grazing arc: dips slightly through periapsis, sweeps gently up-left on slingshot exit
-  out.y = -0.02 - 0.14 * Math.sin(m * Math.PI) + 0.16 * Math.pow(Math.max(0, (m - 0.55) / 0.45), 1.4);
+// --- Evaluate the smooth physical ship velocity (per unit p) at any progress p ---
+function sampleShipVelocity(p: number, out: Vector3) {
+  if (p <= 0.735) {
+    const pitch = ascentPitchRad(p);
+    return out.set(Math.cos(pitch), Math.sin(pitch), 0).multiplyScalar(ascentSpeed(p));
+  }
+  const tauRel = sampleClock(p) - clockAtPeri;
+  const vHyp = hyperbolicVelRel(tauRel, tmpVel).add(lunarVelocity);
+  // Enter Moon's sphere of influence smoothly past 0.735 and exit onto straightaway past 0.912.
+  const wIn = ease(0.735, 0.750, p);
+  const wOut = ease(0.912, 0.928, p);
+  return out.copy(inAxis).multiplyScalar(incomingSpeed)
+    .lerp(vHyp, wIn)
+    .lerp(outboundVelPhys, wOut)
+    .multiplyScalar(clockRateAt(p) * MOON_RADIUS);
 }
 
-/**
- * Subtle organic orbital curve lift + final left-banking exit curve offset in camera-local metres.
- */
-export function sampleVehicleLocalOffset(p: number, out: Vector3): Vector3 {
-  // Subtle lunar gravity-pull upward arc during slingshot (0.76 -> 0.88)
-  const moonPullY = Math.sin(ease(0.76, 0.88, p) * Math.PI) * 1.8;
-  // Graceful left-and-forward banking curve completely clearing the left edge by t = 0.985
-  const bankExit = ease(0.928, 0.986, p);
-  const exitCurve = bankExit * bankExit;
-  return out.set(-40 * exitCurve, moonPullY + 3.6 * exitCurve, -22 * exitCurve);
+const velocities = Array.from({ length: steps + 1 }, (_, i) => sampleShipVelocity(i / steps, new Vector3()));
+const positions = [new Vector3()];
+for (let i = 1; i <= steps; i++) {
+  const delta = velocities[i - 1].clone().add(velocities[i]).multiplyScalar(0.5 / steps);
+  positions.push(positions[i - 1].clone().add(delta));
 }
+
+export function flightAxisWorld(p: number, out: Vector3) {
+  if (p <= 0.735) {
+    const pitch = ascentPitchRad(p);
+    return out.set(Math.cos(pitch), Math.sin(pitch), 0);
+  }
+  return sampleShipVelocity(p, out).normalize();
+}
+
+const tmpAxis = new Vector3();
+export function flightPitchRad(p: number) {
+  if (p <= 0.735) return ascentPitchRad(p);
+  const axis = flightAxisWorld(p, tmpAxis);
+  return Math.atan2(axis.y, axis.x);
+}
+
+export function flightBankRad(p: number) {
+  // Roll gently through the lunar flyby so solar wings catch sunlight and face camera,
+  // then hold steady until the final headline settles before starting the exit bank.
+  const curvature = ease(0.768, 0.805, p) * (1 - ease(0.840, 0.875, p));
+  return 0.18 * ease(0.39, 0.57, p)
+    + 0.36 * curvature
+    - 0.53 * ease(0.845, 0.918, p)
+    - 0.38 * ease(0.962, 1, p);
+}
+
+// Integrate the linear interpolation of the endpoint velocities inside each
+// interval. Both position and velocity agree at every boundary, in either direction.
+export function sampleAscentDisplacement(p: number, out: Vector3) {
+  const index = p * steps;
+  const i = Math.min(steps - 1, Math.floor(index));
+  const f = index - i;
+  return out.copy(positions[i])
+    .addScaledVector(velocities[i], f * (1 - 0.5 * f) / steps)
+    .addScaledVector(velocities[i + 1], 0.5 * f * f / steps);
+}
+
+// Anchor Moon so ship - moon equals the exact periapsis displacement at periapsisP.
+const moonAtPeri = sampleAscentDisplacement(periapsisP, new Vector3())
+  .addScaledVector(periHat, -periapsisRadiusRm * MOON_RADIUS);
+
+export function moonPosition(p: number, out: Vector3) {
+  const elapsed = sampleClock(p) - clockAtPeri;
+  return out.copy(moonAtPeri).addScaledVector(lunarVelocity, elapsed * MOON_RADIUS);
+}
+
+export const PLANET = positions[steps].clone().addScaledVector(outbound, 7 * PLANET_RADIUS);
+export const FAR_SUN = outbound.clone().multiplyScalar(0.38).add(outboundSide).normalize();
+export const STAR = PLANET.clone().addScaledVector(FAR_SUN, 1.48 * PLANET_RADIUS);

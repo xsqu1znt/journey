@@ -68,11 +68,11 @@ body {
   height: 100% !important;
 }
 
-/* Virtual scroll track (4800lvh set by SmoothTimelineController) */
+/* Virtual scroll track (4100lvh set by SmoothTimelineController) */
 #scroll-track {
   position: relative;
   width: 1px;
-  height: 4800lvh;
+  height: 4100lvh;
   pointer-events: none;
   z-index: -1;
 }
@@ -124,13 +124,25 @@ body {
   max-width: min(70vw, 1080px);
 }
 
+@media (min-width: 768px) and (orientation: landscape) {
+  .story-beat[data-beat="coast"] {
+    max-width: min(51vw, 880px);
+    left: var(--margin-x);
+    right: auto;
+    top: 9%;
+    transform: none;
+    text-align: left;
+    align-items: flex-start;
+  }
+}
+
 .story-beat[data-beat='distance'] {
-  top: max(68px, 13vh);
+  top: max(56px, 10vh);
   transform: translate3d(-50%, 0, 0);
 }
 
 .story-beat[data-beat='finale'] {
-  top: max(64px, 12vh);
+  top: max(52px, 9.5vh);
   transform: translate3d(-50%, 0, 0);
 }
 
@@ -579,11 +591,32 @@ body {
     margin-inline: 0;
   }
 
+  .story-beat[data-beat='twilight'] {
+    bottom: 16%;
+    text-shadow: 0 1px 7px #030912, 0 1px 16px #030912;
+  }
+
+  .story-beat[data-beat='twilight']::before {
+    content: '';
+    position: absolute;
+    inset: -12vh -100vw -16vh;
+    background: linear-gradient(transparent, rgb(3 9 18 / 62%) 40%, rgb(3 9 18 / 32%));
+  }
+
   .story-beat--left-top {
     left: var(--margin-x);
     top: 13%;
     transform: translate3d(0, 0, 0);
     max-width: 88vw;
+  }
+
+  .story-beat[data-beat='coast'] {
+    top: 6.5%;
+    bottom: auto;
+  }
+
+  .story-beat[data-beat='coast'] .beat-body {
+    max-width: 62vw;
   }
 
   .story-beat--center {

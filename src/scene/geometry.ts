@@ -33,8 +33,22 @@ export function box(parent: Object3D, mat: Material, w: number, h: number, d: nu
   return mesh(parent, new BoxGeometry(w, h, d), mat, x, y, z);
 }
 
-export function drum(parent: Object3D, mat: Material, r: number, h: number, y: number, top = r, sides = 40) {
-  return mesh(parent, new CylinderGeometry(top, r, h, sides), mat, 0, y);
+export function drum(parent: Object3D, mat: Material, r: number, h: number, y: number, top = r, sides = 40, openEnded = false) {
+  return mesh(parent, new CylinderGeometry(top, r, h, sides, 1, openEnded), mat, 0, y);
+}
+
+// Hollow chamfered collar with no interior caps, preventing coplanar z-fighting with tank domes.
+export function collar(parent: Object3D, mat: Material, inner: number, outer: number, h: number, y: number, sides = 40) {
+  const half = h * 0.5, bevel = Math.min(h * 0.18, (outer - inner) * 0.35);
+  return profile(parent, mat, [
+    [inner, y - half],
+    [outer - bevel, y - half],
+    [outer, y - half + bevel],
+    [outer, y + half - bevel],
+    [outer - bevel, y + half],
+    [inner, y + half],
+    [inner, y - half],
+  ], 0, Math.PI * 2, sides);
 }
 
 export function sphere(parent: Object3D, mat: Material, radius: number, x: number, y: number, z: number) {
