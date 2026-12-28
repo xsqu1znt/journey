@@ -141,9 +141,9 @@ export const STORY_BEATS: readonly StoryBeat[] = [
   },
   {
     id: 'coast',
-    startT: 0.742,
-    peakT: 0.756,
-    endT: 0.768,
+    startT: 0.736,
+    peakT: 0.75,
+    endT: 0.764,
     position: 'left-center',
     eyebrow: null,
     headline: 'The burn took minutes. The quiet takes three days.',
@@ -152,7 +152,7 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 18,
   },
-  // 0.768 – 0.928 SILENCE: Moon approach, Earthset, slingshot & receding Moon look-back
+  // 0.764 – 0.928 SILENCE: Earthset, periapsis & the destination star
   {
     id: 'distance',
     startT: 0.928,
@@ -166,12 +166,13 @@ export const STORY_BEATS: readonly StoryBeat[] = [
     isChromeHeader: false,
     maxWidthCh: 22,
   },
-  // 0.948 – 0.954 SILENCE: exoplanet approach
+  // 0.948 – 0.966 SILENCE: the probe banks away and leaves the planet behind
   {
     id: 'finale',
-    startT: 0.954,
-    peakT: 0.966,
-    endT: 1.0,
+    // Rises as the probe leaves the frame. Ends past 1 so the fade can take its time.
+    startT: 0.966,
+    peakT: 0.985,
+    endT: 1.03,
     position: 'center',
     eyebrow: null,
     headline: 'Someone has to leave first.',

@@ -14,7 +14,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Threshold',
     start: 0.0,
     end: 0.08,
-    autoCruiseRate: 0,
     focalBias: 'center',
   },
   {
@@ -24,7 +23,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Night Sky',
     start: 0.08,
     end: 0.17,
-    autoCruiseRate: 0,
     focalBias: 'center',
   },
   {
@@ -34,7 +32,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Assembly',
     start: 0.17,
     end: 0.34,
-    autoCruiseRate: 0,
     focalBias: 'right',
   },
   {
@@ -44,7 +41,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Liftoff',
     start: 0.34,
     end: 0.46,
-    autoCruiseRate: 0.004,
     focalBias: 'center',
   },
   {
@@ -54,7 +50,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Twilight Plume',
     start: 0.46,
     end: 0.58,
-    autoCruiseRate: 0.0045,
     focalBias: 'left',
   },
   {
@@ -64,7 +59,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Earthrise',
     start: 0.58,
     end: 0.73,
-    autoCruiseRate: 0.0042,
     focalBias: 'lower',
   },
   {
@@ -74,7 +68,6 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Translunar',
     start: 0.73,
     end: 0.86,
-    autoCruiseRate: 0.0048,
     focalBias: 'right',
   },
   {
@@ -84,20 +77,27 @@ export const ACTS: readonly ActDefinition[] = [
     label: 'Beyond',
     start: 0.86,
     end: 1.0,
-    autoCruiseRate: 0.0042,
     focalBias: 'center',
   },
 ] as const;
 
-// Distance per unit of progress (vh). Linear ramps keep wheel sensitivity
-// continuous across the pad reveal and liftoff without changing act timings.
+// Scroll distance per unit of progress (vh), proportional to how much moves on
+// screen, so one wheel notch feels the same everywhere. Autoplay follows it too.
 const scrollRates = [
-  [0, 3600],
-  [ACTS[2].start - 0.05, 3600],
-  [ACTS[2].start + 0.05, 4700],
-  [LIFTOFF - 0.045, 4700],
-  [LIFTOFF + 0.045, 7500],
-  [1, 7500],
+  [0, 3600], // Title
+  [0.08, 4200],
+  [0.14, 5800], // Tilt down to the pad
+  [0.19, 5000],
+  [0.3, 5300], // Assembly
+  [0.44, 6300], // Liftoff
+  [0.53, 8700], // Plume and stage separation
+  [0.64, 6400], // Earth orbit
+  [0.71, 9700], // Earth falls away
+  [0.77, 8300], // Earthset
+  [0.85, 10500], // Periapsis and the destination star
+  [0.9, 9300],
+  [0.96, 11500], // The probe banks away
+  [1, 9000],
 ];
 let travel = 0;
 const segments = scrollRates.slice(1).map(([end, endRate], i) => {
@@ -131,31 +131,8 @@ export function progressAtScroll(scroll: number) {
   return 1;
 }
 
-/**
- * Piecewise smoothstepped auto-cruise velocity curve [t, progress/sec].
- */
-const CRUISE_KEYS: readonly (readonly [number, number])[] = [
-  [LIFTOFF, 0.004],
-  [0.39, 0.005],
-  [0.429, 0.0038], // Hold on the engine
-  [0.48, 0.0055],
-  [0.543, 0.0038], // Twilight plume
-  [0.58, 0.005],
-  [0.63, 0.0038], // Gentle breath over Earthrise
-  [0.69, 0.0046], // Departure burn
-  [0.712, 0.0030],
-  [0.746, 0.0022], // Moon rises ahead as a crescent
-  [0.772, 0.0018], // Curve smoothly into Earthset
-  [0.785, 0.0015], // Drift through the Earthset
-  [0.806, 0.0015],
-  [0.830, 0.0025], // Sweep over periapsis & separate upper stage
-  [0.858, 0.0024], // The destination star clears the lunar limb
-  [0.905, 0.0034], // The Moon falls away as the wings deploy
-  [0.935, 0.0024], // Deep-space straightaway
-  [0.946, 0.0028], // Exoplanet reveal
-  [0.962, 0.0021], // Long, slow final departure bank
-  [1.0, 0.0018],
-];
+// Autoplay scroll speed (vh per second).
+const CRUISE_SPEED = 24;
 
 export interface SilentWindow {
   start: number;
@@ -169,9 +146,9 @@ export const SILENT_WINDOWS: readonly SilentWindow[] = [
   { start: 0.32, end: 0.405, hudMode: 'clock-only-until-liftoff' },
   { start: 0.45, end: 0.518, hudMode: 'hidden' },
   { start: 0.565, end: 0.63, hudMode: 'hidden' },
-  { start: 0.695, end: 0.742, hudMode: 'visible' },
-  { start: 0.768, end: 0.928, hudMode: 'hidden' },
-  { start: 0.948, end: 0.954, hudMode: 'hidden' },
+  { start: 0.695, end: 0.736, hudMode: 'visible' },
+  { start: 0.764, end: 0.928, hudMode: 'hidden' },
+  { start: 0.948, end: 1, hudMode: 'hidden' },
 ];
 
 export function clamp01(v: number): number {
@@ -210,21 +187,17 @@ export function getActAt(t: number): { act: ActDefinition; local: number } {
 }
 
 /**
- * Returns the position-based auto-cruise progress/sec rate at timeline position `t`.
- * Positive from liftoff to the end. The controller eases in after manual input.
+ * Returns the auto-cruise progress/sec rate at timeline position `t`: a steady scroll
+ * from liftoff to the end. The controller eases in after manual input.
  */
 export function getAutoCruiseRateAt(t: number): number {
-  if (t < LIFTOFF || t >= 1.0) return 0;
-  for (let i = 0; i < CRUISE_KEYS.length - 1; i++) {
-    const [t0, r0] = CRUISE_KEYS[i];
-    const [t1, r1] = CRUISE_KEYS[i + 1];
-    if (t <= t1) {
-      const s = smoothstep(t0, t1, t);
-      // Settle onto the held end frame over the last few seconds.
-      return Math.min(lerp(r0, r1, s), (1 - t) / 2.4);
-    }
+  if (t < LIFTOFF) return 0;
+  for (const { start, end, rate, slope } of segments) {
+    if (t >= end) continue;
+    // Settle onto the held end frame over the last few seconds.
+    return Math.min(CRUISE_SPEED / (rate + slope * (t - start)), (1 - t) / 2.4);
   }
-  return CRUISE_KEYS[CRUISE_KEYS.length - 1][1];
+  return 0;
 }
 
 export function getHudSilentState(t: number): 'visible' | 'hidden' | 'clock-only' {

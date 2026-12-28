@@ -15,8 +15,6 @@ export interface ActDefinition {
   label: string;
   start: number;
   end: number;
-  /** Nominal progress per second while cruising (0 = manual scroll only). */
-  autoCruiseRate: number;
   /** Where the primary 3D focal subject should sit so editorial copy has clean negative space. */
   focalBias: 'center' | 'right' | 'left' | 'lower';
 }

@@ -155,12 +155,12 @@ export function flightPitchRad(p: number) {
 
 export function flightBankRad(p: number) {
   // Roll gently through the lunar flyby so solar wings catch sunlight and face camera,
-  // then hold steady until the final headline settles before starting the exit bank.
+  // then hold steady until the probe banks hard out of the final shot.
   const curvature = ease(0.768, 0.805, p) * (1 - ease(0.840, 0.875, p));
   return 0.18 * ease(0.39, 0.57, p)
     + 0.36 * curvature
     - 0.53 * ease(0.845, 0.918, p)
-    - 0.38 * ease(0.962, 1, p);
+    - 0.85 * ease(0.940, 0.984, p);
 }
 
 // Integrate the linear interpolation of the endpoint velocities inside each

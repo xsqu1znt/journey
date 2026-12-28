@@ -177,7 +177,7 @@ class Flight {
 
     // --- Lock camera, targets and flight axis to the same timeline sample ---
     this.rig.update(state);
-    const aim = this.rig.path[5];
+    const aim = this.rig.aim;
 
     // --- Share one inertial displacement from launch through arrival ---
     sampleAscentDisplacement(p, this.ascentPos);
