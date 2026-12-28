@@ -108,7 +108,8 @@ const segments = scrollRates.slice(1).map(([end, endRate], i) => {
   return { start, end, rate, slope, distance, endDistance: travel };
 });
 
-export const SCROLL_BUDGET_VH = travel + 100;
+// Scale manual travel independently of autoplay, then add the visible viewport.
+export const SCROLL_BUDGET_VH = travel * 0.578 + 100;
 
 export function scrollAtProgress(p: number) {
   for (const { start, end, rate, slope, distance } of segments) {
