@@ -2,7 +2,7 @@
 
 Journey is a cinematic, scroll-driven spaceflight in eight acts. Watch a rocket come together on the launch pad, follow its expanding plume through twilight, then look back at Earth as you coast past the Moon toward a distant exoplanet.
 
-**Deployment target** ・ [journey.guniqueg.com](https://journey.guniqueg.com)
+**Live site** ・ [journey.guniqueg.com](https://journey.guniqueg.com)
 
 ## Fly the route
 
@@ -31,6 +31,10 @@ Open the local URL printed by Vite. To inspect a scene, append `?t=0.5&paused` t
 | `pnpm typecheck` | Check TypeScript without emitting files |
 | `pnpm build` | Type-check and build the site into `dist/` |
 | `pnpm preview` | Serve the production build locally |
+
+## Deployment
+
+Vercel builds the site with `pnpm build` and serves `dist/` using its Vite preset. The project is linked to this repository; pushes to `main` deploy to [journey.guniqueg.com](https://journey.guniqueg.com).
 
 ## Project layout
 
