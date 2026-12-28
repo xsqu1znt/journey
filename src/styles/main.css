@@ -68,11 +68,11 @@ body {
   height: 100% !important;
 }
 
-/* Virtual scroll track (7250.5lvh set by SmoothTimelineController) */
+/* Virtual scroll track (7093lvh set by SmoothTimelineController) */
 #scroll-track {
   position: relative;
   width: 1px;
-  height: 7250.5lvh;
+  height: 7093lvh;
   pointer-events: none;
   z-index: -1;
 }

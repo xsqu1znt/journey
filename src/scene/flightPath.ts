@@ -14,10 +14,13 @@ export const EARTH = new Vector3(0, -EARTH_RADIUS * 1.041, 0);
 const periapsisRadiusRm = 1.11;
 const deflectionRad = 114 * Math.PI / 180;
 const periapsisP = 0.824;
+const orbitClockRate = 162000 / MOON_RADIUS;
+const coastClockRate = 200;
+const earthsetClockRate = 2.5;
 const passClockRate = 3.60;
-const depClockBoost = 225;
-const depClockStart = 0.854;
-const depClockEnd = 0.908;
+const depClockRate = 228;
+const depClockStart = 0.838;
+const depClockEnd = 0.915;
 
 const inAxis = new Vector3(1, 0, 0);
 const inwardAxis = new Vector3(0, -1, 0);
@@ -51,8 +54,7 @@ const outboundSide = new Vector3(0, 0, 1);
 
 function ascentSpeed(p: number) {
   const ascent = 1380 * Math.max(0, p - launch) / 0.105 ** 2;
-  const orbit = ascent + (162000 - ascent) * ease(0.55, 0.66, p);
-  return orbit + (4400000 - orbit) * ease(0.663, 0.739, p);
+  return ascent + (162000 - ascent) * ease(0.55, 0.66, p);
 }
 
 function ascentPitchRad(p: number) {
@@ -61,9 +63,13 @@ function ascentPitchRad(p: number) {
 
 // --- Shared physical clock d(tau)/dp driving both ship and Moon ---
 function clockRateAt(p: number) {
-  const base = ascentSpeed(p) / MOON_RADIUS;
-  const pass = base + (passClockRate - base) * ease(0.742, 0.784, p);
-  const dep = pass + depClockBoost * ease(depClockStart, depClockEnd, p);
+  // Speed is felt relative to the nearest world, so the coast rises and falls
+  // by ratio: Earth shrinks and the Moon grows at an even pace.
+  const pass = ascentSpeed(p) / MOON_RADIUS
+    * (coastClockRate / orbitClockRate) ** ease(0.655, 0.728, p)
+    * (earthsetClockRate / coastClockRate) ** ease(0.728, 0.790, p)
+    * (passClockRate / earthsetClockRate) ** ease(0.800, 0.840, p);
+  const dep = pass * (depClockRate / passClockRate) ** ease(depClockStart, depClockEnd, p);
   const transit = ease(0.914, 0.948, p) * (1 - ease(0.952, 0.997, p));
   return dep + transit * 3740;
 }
@@ -110,14 +116,14 @@ const tmpVel = new Vector3();
 
 // --- Evaluate the smooth physical ship velocity (per unit p) at any progress p ---
 function sampleShipVelocity(p: number, out: Vector3) {
-  if (p <= 0.735) {
+  if (p <= 0.700) {
     const pitch = ascentPitchRad(p);
-    return out.set(Math.cos(pitch), Math.sin(pitch), 0).multiplyScalar(ascentSpeed(p));
+    return out.set(Math.cos(pitch), Math.sin(pitch), 0).multiplyScalar(clockRateAt(p) * MOON_RADIUS);
   }
   const tauRel = sampleClock(p) - clockAtPeri;
   const vHyp = hyperbolicVelRel(tauRel, tmpVel).add(lunarVelocity);
-  // Enter Moon's sphere of influence smoothly past 0.735 and exit onto straightaway past 0.912.
-  const wIn = ease(0.735, 0.750, p);
+  // Enter Moon's sphere of influence smoothly past 0.700 and exit onto straightaway past 0.912.
+  const wIn = ease(0.700, 0.730, p);
   const wOut = ease(0.912, 0.928, p);
   return out.copy(inAxis).multiplyScalar(incomingSpeed)
     .lerp(vHyp, wIn)
@@ -132,15 +138,8 @@ for (let i = 1; i <= steps; i++) {
   positions.push(positions[i - 1].clone().add(delta));
 }
 
-// Bring the lunar limb into the departure shot without swinging the camera
-// around the ship. Sample both bodies and the flight tangent at the same time.
-function flybyProgress(p: number) {
-  return p + 0.023 * ease(0.695, 0.743, p) * (1 - ease(0.743, 0.791, p));
-}
-
 export function flightAxisWorld(p: number, out: Vector3) {
-  p = flybyProgress(p);
-  if (p <= 0.735) {
+  if (p <= 0.700) {
     const pitch = ascentPitchRad(p);
     return out.set(Math.cos(pitch), Math.sin(pitch), 0);
   }
@@ -166,7 +165,7 @@ export function flightBankRad(p: number) {
 // Integrate the linear interpolation of the endpoint velocities inside each
 // interval. Both position and velocity agree at every boundary, in either direction.
 export function sampleAscentDisplacement(p: number, out: Vector3) {
-  const index = flybyProgress(p) * steps;
+  const index = p * steps;
   const i = Math.min(steps - 1, Math.floor(index));
   const f = index - i;
   return out.copy(positions[i])
@@ -179,7 +178,7 @@ const moonAtPeri = sampleAscentDisplacement(periapsisP, new Vector3())
   .addScaledVector(periHat, -periapsisRadiusRm * MOON_RADIUS);
 
 export function moonPosition(p: number, out: Vector3) {
-  const elapsed = sampleClock(flybyProgress(p)) - clockAtPeri;
+  const elapsed = sampleClock(p) - clockAtPeri;
   return out.copy(moonAtPeri).addScaledVector(lunarVelocity, elapsed * MOON_RADIUS);
 }
 

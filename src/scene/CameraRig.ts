@@ -33,13 +33,12 @@ const keys = [
   [0.558, 0.18, 0.03, 87, 46, 41, -0.31, 0.12],
   [0.592, 0.33, 0.09, 53, 45, 43, -0.12, 0.05],
   [0.634, 0.53, 0.10, 41, 46, 43, 0.18, -0.03],
-  [0.675, 0.74, 0.12, 41, 47, 43, 0.33, -0.01],
-  [0.698, 0.84, 0.22, 44, 48, 43, 0.37, 0.05],
-  [0.730, 0.93, 0.66, 50, 49, 43, 0.37, 0.05],
-  [0.748, 0.98, 0.83, 55, 49, 43, 0.37, 0.09],
-  [0.768, 1.12, 0.55, 60, 47, 43, 0.40, 0.17],
-  [0.790, 1.28, 0.17, 65, 44, 43, 0.45, 0.24],
-  [0.812, 1.39, 0.06, 61, 44, 43, 0.47, 0.19],
+  // Level with Earth's horizon from here to the Moon: Earth shrinks up into its own
+  // limb, and the Moon climbs from below to cover it. The flight sets Earth, not the camera.
+  [0.675, 0.76, 0.08, 41, 47, 43, 0.33, -0.01],
+  [0.710, 0.96, 0.08, 46, 47, 43, 0.37, 0.05],
+  [0.745, 1.13, 0.08, 54, 46, 43, 0.40, 0.14],
+  [0.790, 1.27, 0.08, 60, 44, 43, 0.45, 0.22],
   [0.832, 1.46, 0.05, 51, 43, 46, 0.46, 0.09],
   [0.855, 1.51, 0.03, 43, 43, 49, 0.42, 0.02],
   [0.885, 1.53, 0.05, 41, 43, 49, 0.16, -0.10],
@@ -174,17 +173,17 @@ export class CameraRig {
     const cam = this.draft;
     const portrait = ease(1.23, 0.72, cam.aspect);
     const spaceTruck = ease(0.695, 0.720, p);
-    const approach = ease(0.704, 0.748, p) * (1 - ease(0.751, 0.790, p));
+    const coast = ease(0.675, 0.745, p) * (1 - ease(0.785, 0.850, p));
     const lunarPass = ease(0.750, 0.790, p);
     const earthset = lunarPass * (1 - ease(0.798, 0.846, p));
     const wings = ease(0.875, 0.925, p) * (1 - ease(0.940, 0.990, p));
     const arrival = ease(0.850, 0.934, p);
     const preSpace = 1 - spaceTruck;
-    const turn = ease(0.770, 0.880, p);
+    const turn = ease(0.782, 0.882, p);
 
     const az = path[1]
-      + portrait * (0.22 * Math.sin(2 * path[1]) * preSpace + 0.16 * earthset + 0.13 * arrival);
-    const el = path[2] + portrait * (0.04 * approach - 0.07 * earthset - 0.09 * arrival);
+      + portrait * (0.22 * Math.sin(2 * path[1]) * preSpace + 0.27 * coast + 0.13 * arrival);
+    const el = path[2] + portrait * -0.09 * arrival;
     const narrow = Math.max(0, 0.86 / cam.aspect - 1);
     const r = path[3] * (1 + (0.36 * preSpace + 0.30 * spaceTruck + 0.14 * arrival) * portrait
       + narrow * ease(0.4, 0.55, p) * preSpace);
@@ -205,7 +204,7 @@ export class CameraRig {
     cam.lookAt(this.look);
 
     // --- Keep a normal lens so every celestial sphere stays round ---
-    cam.fov = path[4] + portrait * (11 * earthset + 4 * approach + 6 * arrival);
+    cam.fov = path[4] + portrait * (11 * coast + 6 * arrival);
     const mobileLift = ease(0.152, 0.193, p) * (1 - ease(0.563, 0.604, p));
     const halfHeight = r * Math.tan(cam.fov * Math.PI / 360);
     const x = path[6] * (1 - portrait * (0.74 * preSpace

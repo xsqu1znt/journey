@@ -92,9 +92,9 @@ const scrollRates = [
   [0.44, 6300], // Liftoff
   [0.53, 8700], // Plume and stage separation
   [0.64, 6400], // Earth orbit
-  [0.71, 9700], // Earth falls away
-  [0.77, 8300], // Earthset
-  [0.85, 10500], // Periapsis and the destination star
+  [0.71, 8200], // Earth falls away
+  [0.77, 6900], // Earthset
+  [0.84, 10900], // Periapsis and the destination star
   [0.9, 9300],
   [0.96, 11500], // The probe banks away
   [1, 9000],
