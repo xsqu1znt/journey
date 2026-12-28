@@ -8,9 +8,8 @@ import {
 } from 'three/tsl';
 import { smoothstep as ease } from '../../timeline/acts.ts';
 import {
-  flightAxisWorld,
+  attitudePitchRad,
   flightBankRad,
-  flightPitchRad,
 } from '../flightPath.ts';
 import { batch, beam, box, collar, drum, group, mesh, metal, profile, sphere } from '../geometry.ts';
 
@@ -503,15 +502,13 @@ export class RocketModel {
   }
 
   update(p: number, aim: number) {
-    // --- Follow the tangent, rolling about the longitudinal axis ---
+    // --- Point the craft, rolling about the longitudinal axis ---
     this.root.visible = p > 0.23;
-    flightAxisWorld(p, this.axis);
+    const pitch = attitudePitchRad(p);
+    this.axis.set(Math.cos(pitch), Math.sin(pitch), 0);
     if (!this.root.visible) return;
     this.stack.position.y = -aim;
-    // During the unpowered lunar coast, ease attitude up toward local lunar horizontal (<= 15 deg).
-    const coastTrim = ((11 + 4 * ease(0.782, 0.808, p)) * Math.PI / 180)
-      * ease(0.754, 0.782, p) * (1 - ease(0.810, 0.844, p));
-    this.root.rotation.set(0, 0, flightPitchRad(p) + coastTrim - Math.PI / 2, 'YXZ');
+    this.root.rotation.set(0, 0, pitch - Math.PI / 2, 'YXZ');
     this.stack.rotation.y = flightBankRad(p);
     this.frost.value = ease(0.284, 0.331, p) * (1 - ease(0.356, 0.405, p));
 

@@ -152,12 +152,18 @@ export function flightPitchRad(p: number) {
   return Math.atan2(axis.y, axis.x);
 }
 
+// The nose follows the thrust under power, then holds still through the coast even
+// as lunar gravity bends the path. It turns onto the outbound track with the slingshot,
+// once the Moon is in view to explain it.
+export function attitudePitchRad(p: number) {
+  const pitch = flightPitchRad(p);
+  return p <= 0.700 ? pitch : pitch * ease(0.775, 0.880, p);
+}
+
 export function flightBankRad(p: number) {
-  // Roll gently through the lunar flyby so solar wings catch sunlight and face camera,
-  // then hold steady until the probe banks hard out of the final shot.
-  const curvature = ease(0.768, 0.805, p) * (1 - ease(0.840, 0.875, p));
+  // Roll the solar wings toward the camera as they deploy, then hold steady until
+  // the probe banks hard out of the final shot.
   return 0.18 * ease(0.39, 0.57, p)
-    + 0.36 * curvature
     - 0.53 * ease(0.845, 0.918, p)
     - 0.85 * ease(0.940, 0.984, p);
 }
